@@ -1,0 +1,405 @@
+// Inventario de productos: despensa, higiene, limpieza, insumos…
+import { state, save, remove, find, deleteImage } from '../store.js';
+import {
+  money, esc, fmtDate, relDays, todayISO, uid, num, round2, currentMonthKey, freqLabel, normalize, monthShort, parseISO, daysFromToday
+} from '../utils.js';
+import { productStats, productNeedsBuy, productsSpentInMonth } from '../calc.js';
+import {
+  openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages
+} from '../ui.js';
+import { lineChart } from '../charts.js';
+
+export const CATEGORIES = [
+  ['despensa', 'Despensa', '🛒'],
+  ['higiene', 'Higiene personal', '🧴'],
+  ['limpieza', 'Limpieza', '🧽'],
+  ['insumos', 'Insumos', '📦'],
+  ['mascotas', 'Mascotas', '🐾'],
+  ['farmacia', 'Farmacia', '💊'],
+  ['bebe', 'Bebé', '👶'],
+  ['otros', 'Otros', '🏷️']
+];
+const catName = (k) => CATEGORIES.find((c) => c[0] === k)?.[1] || 'Otros';
+const catEmoji = (k) => CATEGORIES.find((c) => c[0] === k)?.[2] || '🏷️';
+const UNITS = ['pz', 'kg', 'g', 'L', 'ml', 'paq', 'caja', 'bulto', 'rollo'];
+
+let catFilter = 'todos';
+let searchText = '';
+
+/* ===================== Lista ===================== */
+function row(p) {
+  const st = productStats(p);
+  const need = productNeedsBuy(p, st);
+  const sub = [
+    st.lastPrice != null ? `Último ${money(st.lastPrice)}` : 'Sin compras',
+    st.last ? relDays(st.last.date) : null,
+    st.freq ? freqLabel(st.freq) : null
+  ].filter(Boolean).join(' · ');
+  return `<div class="list-item tap" data-open="${p.id}" data-name="${esc(normalize(p.name))}">
+    ${thumb(p, '', catEmoji(p.category))}
+    <div class="grow">
+      <div class="title ellipsis">${esc(p.name)}</div>
+      <div class="sub ellipsis">${need ? '<span class="badge orange">Comprar</span> ' : ''}${sub}</div>
+    </div>
+    <div class="stepper" data-stepper="${p.id}">
+      <button type="button" data-step="-1" aria-label="Usé uno">−</button>
+      <span class="val ${Number(p.stock) <= 0 ? 'neg' : ''}">${fmtQty(p.stock)}</span>
+      <button type="button" data-step="1" aria-label="Agregar uno">+</button>
+    </div>
+  </div>`;
+}
+const fmtQty = (n) => { const v = Number(n) || 0; return Number.isInteger(v) ? v : v.toFixed(1); };
+
+function renderList() {
+  const all = state.products;
+  if (!all.length) {
+    return `<div class="empty">
+      <div class="em">🛒</div>
+      <h3>Tu inventario está vacío</h3>
+      <p>Registra tu despensa, higiene personal e insumos. Lleva historial de precios, existencias y cada cuánto compras.</p>
+      <button class="btn" data-quick>${ICONS.plus} Registrar compra</button>
+    </div>`;
+  }
+  const month = productsSpentInMonth(currentMonthKey());
+  const toBuy = all.filter((p) => productNeedsBuy(p));
+  let list = all;
+  if (catFilter === 'comprar') list = toBuy;
+  else if (catFilter !== 'todos') list = all.filter((p) => p.category === catFilter);
+  list = [...list].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+  const usedCats = CATEGORIES.filter((c) => all.some((p) => p.category === c[0]));
+
+  return `
+    <div class="hero">
+      <div class="label">Gastado en productos este mes</div>
+      <div class="big">${money(month)}</div>
+      <div class="split">
+        <div><div class="l">Por comprar</div><div class="v">${toBuy.length}</div></div>
+        <div><div class="l">Productos registrados</div><div class="v">${all.length}</div></div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px" class="search">${ICONS.search}<input type="search" placeholder="Buscar producto" data-search value="${esc(searchText)}"></div>
+    <div class="chips" style="margin-bottom:12px">
+      <button class="chip ${catFilter === 'todos' ? 'active' : ''}" data-cat="todos">Todos<span class="count">${all.length}</span></button>
+      <button class="chip ${catFilter === 'comprar' ? 'active' : ''}" data-cat="comprar">🛍️ Por comprar<span class="count">${toBuy.length}</span></button>
+      ${usedCats.map((c) => `<button class="chip ${catFilter === c[0] ? 'active' : ''}" data-cat="${c[0]}">${c[2]} ${c[1]}</button>`).join('')}
+    </div>
+
+    ${list.length ? `<div class="list" data-list>${list.map(row).join('')}</div>` : '<p class="muted center" style="padding:24px">Nada por aquí.</p>'}
+    <p class="faint xs center" style="margin-top:10px">Usa − cuando consumas un producto para llevar tu existencia al día.</p>
+  `;
+}
+
+/* ===================== Detalle ===================== */
+function renderDetail(id) {
+  const p = find('products', id);
+  if (!p) return { title: 'No encontrado', html: '<p class="muted">Este producto ya no existe.</p>', back: '#/productos' };
+  const st = productStats(p);
+  const ch = st.change;
+  const points = st.purchases.map((x) => { const d = parseISO(x.date); return { label: `${d.getDate()} ${monthShort(d.getMonth())}`, v: Number(x.price) || 0 }; });
+
+  const html = `
+    <div class="row" style="gap:14px;align-items:center">
+      ${thumb(p, 'lg', catEmoji(p.category))}
+      <div class="grow">
+        <div class="bold" style="font-size:20px;line-height:1.2">${esc(p.name)}</div>
+        <div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap"><span class="badge">${catEmoji(p.category)} ${catName(p.category)}</span>${productNeedsBuy(p, st) ? '<span class="badge orange">Por comprar</span>' : ''}</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row between">
+        <div><div class="muted small">En existencia</div><div class="bold" style="font-size:24px">${fmtQty(p.stock)} <span class="muted" style="font-size:15px;font-weight:500">${esc(p.unit || 'pz')}</span></div>
+        ${Number(p.minStock) > 0 ? `<div class="xs muted">Mínimo deseado: ${fmtQty(p.minStock)}</div>` : ''}</div>
+        <div class="stepper" style="height:40px" data-stepper="${p.id}">
+          <button type="button" data-step="-1" style="width:44px;height:40px">−</button>
+          <span class="val" style="min-width:20px"></span>
+          <button type="button" data-step="1" style="width:44px;height:40px">+</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:10px">
+      <div class="stat"><div class="label">Último precio</div><div class="value num">${st.lastPrice != null ? money(st.lastPrice) : '—'}</div>
+        <div class="hint">${ch == null ? (st.last ? fmtDate(st.last.date) : '') : `<span class="${ch > 0 ? 'neg' : ch < 0 ? 'pos' : ''}">${ch > 0 ? '▲' : ch < 0 ? '▼' : '='} ${Math.abs(ch).toFixed(1)}%</span> vs anterior`}</div></div>
+      <div class="stat"><div class="label">Precio promedio</div><div class="value num">${st.avgPrice != null ? money(st.avgPrice) : '—'}</div>
+        <div class="hint">${st.minPrice != null ? `mín ${money(st.minPrice)} · máx ${money(st.maxPrice)}` : ''}</div></div>
+      <div class="stat"><div class="label">Frecuencia</div><div class="value sm">${st.freq ? freqLabel(st.freq) : '—'}</div>
+        <div class="hint">${st.freq ? `≈ cada ${Math.round(st.freq)} días` : 'Necesito 2+ compras'}</div></div>
+      <div class="stat"><div class="label">Próxima compra</div><div class="value sm ${st.next && daysFromToday(st.next) < 0 ? 'warn' : ''}">${st.next ? fmtDate(st.next) : '—'}</div>
+        <div class="hint">${st.next ? relDays(st.next) : 'Estimación'}</div></div>
+    </div>
+    <div class="grid-2" style="margin-top:10px">
+      <div class="stat"><div class="label">Total gastado</div><div class="value sm num">${money(st.totalSpent)}</div></div>
+      <div class="stat"><div class="label">Veces comprado</div><div class="value sm">${st.count}</div><div class="hint">${fmtQty(st.totalQty)} ${esc(p.unit || 'pz')} en total</div></div>
+    </div>
+
+    <div class="section-title">Historial de precios</div>
+    <div class="card">${lineChart(points)}</div>
+
+    <div class="section-title">Compras <span class="muted">${st.count}</span></div>
+    ${st.count ? `<div class="list">${[...st.purchases].reverse().map((x) => `
+      <div class="list-item no-thumb tap" data-purchase="${x.id}">
+        <div class="grow"><div class="title" style="font-size:15px">${fmtDate(x.date, true)}</div><div class="sub">${fmtQty(x.qty)} ${esc(p.unit || 'pz')} × ${money(x.price)}${x.store ? ' · ' + esc(x.store) : ''}</div></div>
+        <div class="trail bold num">${money((Number(x.qty) || 1) * (Number(x.price) || 0))}</div>
+      </div>`).join('')}</div>` : '<p class="muted small">Aún no hay compras registradas.</p>'}
+
+    <button class="btn block" style="margin-top:18px" data-buy>${ICONS.cart} Registrar compra</button>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn secondary" data-edit>${ICONS.edit} Editar</button>
+      <button class="btn danger" data-del>${ICONS.trash} Eliminar</button>
+    </div>
+    ${p.notes ? `<p class="muted small" style="margin-top:14px">📝 ${esc(p.notes)}</p>` : ''}
+  `;
+  return { title: p.name, html, back: '#/productos' };
+}
+
+async function step(id, delta) {
+  const p = find('products', id);
+  if (!p) return;
+  p.stock = Math.max(0, round2((Number(p.stock) || 0) + delta));
+  await save('products', p);
+}
+
+/* ===================== Compra rápida (ticket) ===================== */
+export function openQuickPurchase(preselectId) {
+  const stores = [...new Set(state.products.flatMap((p) => (p.purchases || []).map((x) => x.store)).filter(Boolean))];
+  const lines = [];
+
+  const body = `
+    <div class="form-group">
+      ${field('Tienda', `<input name="store" list="storeList" placeholder="Opcional" autocomplete="off"><datalist id="storeList">${stores.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>`)}
+      ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
+    </div>
+    <div data-lines></div>
+    <button type="button" class="btn secondary block" data-addline>${ICONS.plus} Agregar otro producto</button>
+    <div class="ticket-total" style="margin-top:14px"><span>Total</span><span class="num" data-total>$0.00</span></div>
+    <p class="faint xs center">Escribe para buscar productos ya registrados; si no existe se creará automáticamente.</p>`;
+
+  openSheet({
+    title: 'Registrar compra',
+    body,
+    onMount(sheet) {
+      const box = sheet.querySelector('[data-lines]');
+      const totalEl = sheet.querySelector('[data-total]');
+      const updateTotal = () => {
+        const t = lines.reduce((a, l) => a + (num(l.el.querySelector('[data-qty]').value) || 0) * (num(l.el.querySelector('[data-price]').value) || 0), 0);
+        totalEl.textContent = money(t);
+      };
+
+      const addLine = (product) => {
+        const l = { key: uid(), productId: product?.id || null, category: 'despensa', unit: product?.unit || 'pz' };
+        const el = document.createElement('div');
+        el.className = 'ticket-line';
+        const st = product ? productStats(product) : null;
+        el.innerHTML = `
+          <input class="name-in" placeholder="Producto (ej. Leche 1L)" value="${esc(product?.name || '')}" autocomplete="off" autocapitalize="sentences">
+          <button type="button" class="rm" aria-label="Quitar">✕</button>
+          <div class="grid">
+            <div><label>Cantidad</label><input data-qty inputmode="decimal" value="1"></div>
+            <div><label>Precio unitario</label><input data-price inputmode="decimal" placeholder="$0.00" value="${st?.lastPrice ?? ''}"></div>
+            <div><label>Unidad</label><select data-unit>${UNITS.map((u) => `<option ${u === l.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+          </div>
+          <div class="hintline" data-hint></div>
+          <div class="catrow" data-cats hidden>${CATEGORIES.map((c) => `<button type="button" data-c="${c[0]}" class="${c[0] === l.category ? 'active' : ''}">${c[2]} ${c[1]}</button>`).join('')}</div>`;
+        l.el = el;
+        lines.push(l);
+        box.append(el);
+
+        const nameIn = el.querySelector('.name-in');
+        const hint = el.querySelector('[data-hint]');
+        const cats = el.querySelector('[data-cats]');
+        let sug = null;
+
+        const refreshHint = () => {
+          const p = l.productId ? find('products', l.productId) : null;
+          if (p) {
+            const s = productStats(p);
+            hint.innerHTML = `<span>${thumbMini(p)} En existencia: ${fmtQty(p.stock)} ${esc(p.unit || 'pz')}</span>${s.lastPrice != null ? `<span>· Último: ${money(s.lastPrice)}</span>` : ''}`;
+            cats.hidden = true;
+          } else if (nameIn.value.trim()) {
+            hint.innerHTML = '<span class="tagnew">＋ Producto nuevo</span><span>Elige categoría:</span>';
+            cats.hidden = false;
+          } else { hint.innerHTML = ''; cats.hidden = true; }
+        };
+        const closeSug = () => { sug?.remove(); sug = null; };
+        const choose = (p) => {
+          l.productId = p.id; l.unit = p.unit || 'pz';
+          nameIn.value = p.name;
+          const s = productStats(p);
+          if (s.lastPrice != null) el.querySelector('[data-price]').value = s.lastPrice;
+          el.querySelector('[data-unit]').value = l.unit;
+          closeSug(); refreshHint(); updateTotal();
+          el.querySelector('[data-qty]').focus();
+          el.querySelector('[data-qty]').select();
+        };
+        nameIn.addEventListener('input', () => {
+          const q = normalize(nameIn.value);
+          const exact = state.products.find((p) => normalize(p.name) === q);
+          l.productId = exact ? exact.id : null;
+          closeSug();
+          if (q.length >= 1) {
+            const matches = state.products.filter((p) => normalize(p.name).includes(q)).slice(0, 6);
+            if (matches.length && !(matches.length === 1 && exact)) {
+              sug = document.createElement('div');
+              sug.className = 'suggest';
+              sug.innerHTML = matches.map((p) => `<button type="button" data-id="${p.id}">${thumb(p, '', catEmoji(p.category))}<span class="grow">${esc(p.name)}</span><span class="muted small">${productStats(p).lastPrice != null ? money(productStats(p).lastPrice) : ''}</span></button>`).join('');
+              sug.querySelectorAll('button').forEach((b) => b.addEventListener('mousedown', (e) => e.preventDefault()));
+              sug.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => choose(find('products', b.dataset.id))));
+              el.append(sug);
+              hydrateImages(sug);
+            }
+          }
+          refreshHint();
+        });
+        nameIn.addEventListener('blur', () => setTimeout(closeSug, 150));
+        el.querySelector('.rm').addEventListener('click', () => {
+          if (lines.length === 1) { nameIn.value = ''; l.productId = null; refreshHint(); return; }
+          lines.splice(lines.indexOf(l), 1); el.remove(); updateTotal();
+        });
+        el.querySelectorAll('[data-qty],[data-price]').forEach((x) => x.addEventListener('input', updateTotal));
+        el.querySelector('[data-unit]').addEventListener('change', (e) => { l.unit = e.target.value; });
+        cats.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => {
+          l.category = b.dataset.c;
+          cats.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('active', x === b));
+        }));
+        refreshHint(); updateTotal();
+        if (!product) setTimeout(() => nameIn.focus(), 350);
+      };
+
+      addLine(preselectId ? find('products', preselectId) : null);
+      sheet.querySelector('[data-addline]').addEventListener('click', () => addLine(null));
+    },
+    async onSave(sheet) {
+      const store = val(sheet, 'store');
+      const date = val(sheet, 'date') || todayISO();
+      const valid = lines.filter((l) => l.el.querySelector('.name-in').value.trim());
+      if (!valid.length) { toast('Agrega al menos un producto'); return false; }
+      let created = 0;
+      for (const l of valid) {
+        const name = l.el.querySelector('.name-in').value.trim();
+        const qty = num(l.el.querySelector('[data-qty]').value) || 1;
+        const price = num(l.el.querySelector('[data-price]').value);
+        const unit = l.el.querySelector('[data-unit]').value;
+        const purchase = { id: uid(), date, qty, price, store };
+        let p = l.productId ? find('products', l.productId) : state.products.find((x) => normalize(x.name) === normalize(name));
+        if (p) {
+          p = { ...p, unit, stock: round2((Number(p.stock) || 0) + qty), purchases: [...(p.purchases || []), purchase] };
+        } else {
+          p = { name, category: l.category, unit, stock: qty, minStock: 0, emoji: catEmoji(l.category), purchases: [purchase] };
+          created++;
+        }
+        await save('products', p);
+      }
+      toast(`${valid.length} producto${valid.length > 1 ? 's' : ''} registrado${valid.length > 1 ? 's' : ''}${created ? ` (${created} nuevo${created > 1 ? 's' : ''})` : ''}`);
+    }
+  });
+}
+const thumbMini = (p) => (p.emoji && !p.imageId ? p.emoji : '');
+
+/* ===================== Formulario de producto ===================== */
+export function openProductForm(existing) {
+  const p = existing ? structuredClone(existing) : { category: 'despensa', unit: 'pz', stock: 0, minStock: 0, purchases: [] };
+  openSheet({
+    title: existing ? 'Editar producto' : 'Nuevo producto',
+    body: `
+      ${photoPickerHTML(p, catEmoji(p.category))}
+      <div class="form-group">
+        ${field('Nombre', `<input name="name" placeholder="Ej. Leche entera 1L" value="${esc(p.name || '')}" autocomplete="off">`)}
+        ${field('Categoría', `<select name="category">${CATEGORIES.map((c) => `<option value="${c[0]}" ${c[0] === p.category ? 'selected' : ''}>${c[2]} ${c[1]}</option>`).join('')}</select>`)}
+        ${field('Unidad', `<select name="unit">${UNITS.map((u) => `<option ${u === p.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
+      </div>
+      <div class="form-group">
+        ${field('En existencia', `<input name="stock" inputmode="decimal" value="${p.stock ?? 0}">`)}
+        ${field('Mínimo deseado', `<input name="minStock" inputmode="decimal" value="${p.minStock ?? 0}">`)}
+      </div>
+      <div class="form-hint">Cuando la existencia llegue al mínimo, el producto aparecerá en "Por comprar".</div>
+      ${!existing ? `<div class="form-label">Primera compra (opcional)</div>
+      <div class="form-group">
+        ${field('Precio unitario', '<input name="price" inputmode="decimal" placeholder="$0.00">')}
+        ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
+      </div>` : ''}
+      <div class="form-group"><div class="field stacked"><label>Notas</label><textarea name="notes" rows="2" placeholder="Marca, presentación, dónde conviene comprarlo…">${esc(p.notes || '')}</textarea></div></div>`,
+    onMount(sheet) { sheet._picker = bindPhotoPicker(sheet, p); },
+    async onSave(sheet) {
+      const name = val(sheet, 'name');
+      if (!name) { toast('Escribe el nombre del producto'); return false; }
+      const picker = sheet._picker;
+      const imageId = await picker.commit();
+      const old = picker.oldToDelete;
+      const category = val(sheet, 'category');
+      const obj = {
+        ...p, name, category, unit: val(sheet, 'unit'),
+        stock: num(val(sheet, 'stock')), minStock: num(val(sheet, 'minStock')),
+        notes: val(sheet, 'notes'), imageId,
+        emoji: picker.emoji && picker.emoji !== '📷' ? picker.emoji : catEmoji(category)
+      };
+      if (!existing && num(val(sheet, 'price'))) {
+        obj.purchases = [{ id: uid(), date: val(sheet, 'date') || todayISO(), qty: obj.stock || 1, price: num(val(sheet, 'price')), store: '' }];
+      }
+      await save('products', obj);
+      if (old) await deleteImage(old);
+      toast(existing ? 'Cambios guardados' : 'Producto agregado');
+    }
+  });
+}
+
+/* ===================== Vista ===================== */
+export function render({ id }) {
+  if (id) {
+    const d = renderDetail(id);
+    return {
+      ...d,
+      mount(root) {
+        const p = find('products', id);
+        if (!p) return;
+        root.querySelectorAll('[data-stepper] [data-step]').forEach((b) => b.addEventListener('click', () => step(id, Number(b.dataset.step))));
+        root.querySelector('[data-buy]').addEventListener('click', () => openQuickPurchase(id));
+        root.querySelector('[data-edit]').addEventListener('click', () => openProductForm(p));
+        root.querySelector('[data-del]').addEventListener('click', async () => {
+          if (await confirmSheet({ title: `¿Eliminar "${p.name}"?`, message: 'Se borrará el producto y su historial de compras.' })) {
+            await remove('products', id); location.hash = '#/productos'; toast('Producto eliminado');
+          }
+        });
+        root.querySelectorAll('[data-purchase]').forEach((el) => el.addEventListener('click', async () => {
+          const r = await actionSheet('Registro de compra', [{ label: 'Eliminar este registro', value: 'del', destructive: true }]);
+          if (r === 'del') {
+            const x = p.purchases.find((y) => y.id === el.dataset.purchase);
+            p.purchases = p.purchases.filter((y) => y.id !== el.dataset.purchase);
+            p.stock = Math.max(0, round2((Number(p.stock) || 0) - (Number(x?.qty) || 0)));
+            await save('products', p); toast('Registro eliminado');
+          }
+        }));
+      }
+    };
+  }
+  return {
+    title: 'Productos',
+    html: renderList(),
+    actions: `<button class="icon-btn filled" data-newprod aria-label="Nuevo producto">${ICONS.plus}</button>`,
+    fab: () => openQuickPurchase(),
+    mount(root) {
+      root.querySelector('[data-quick]')?.addEventListener('click', () => openQuickPurchase());
+      root.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-stepper]')) return;
+        location.hash = `#/productos/${el.dataset.open}`;
+      }));
+      root.querySelectorAll('[data-stepper] [data-step]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        step(b.closest('[data-stepper]').dataset.stepper, Number(b.dataset.step));
+      }));
+      root.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { catFilter = b.dataset.cat; window.dispatchEvent(new Event('rerender')); }));
+      const search = root.querySelector('[data-search]');
+      const applySearch = () => {
+        searchText = search.value;
+        const q = normalize(searchText);
+        root.querySelectorAll('[data-list] [data-name]').forEach((el) => { el.hidden = q && !el.dataset.name.includes(q); });
+      };
+      search?.addEventListener('input', applySearch);
+      if (search) applySearch();
+    },
+    topMount(top) { top.querySelector('[data-newprod]')?.addEventListener('click', () => openProductForm()); }
+  };
+}
+

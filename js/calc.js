@@ -1,0 +1,230 @@
+// Cálculos derivados: mensualidades, frecuencias, estimaciones, presupuesto y salud financiera.
+import { state } from './store.js';
+import {
+  addMonths, addDays, diffDays, todayISO, daysFromToday, monthKey, shiftMonthKey, currentMonthKey, round2, sum, clamp
+} from './utils.js';
+
+/* =================== Compras a meses =================== */
+/** Mensualidad: MSI = precio / meses. Con interés = amortización (tasa anual, opcional + IVA). */
+export function calcMonthly(price, months, type, annualRate = 0, withIVA = true) {
+  price = Number(price) || 0; months = Number(months) || 0;
+  if (!price || !months) return 0;
+  if (type !== 'interes' || !annualRate) return round2(price / months);
+  const r = (annualRate / 100 / 12) * (withIVA ? 1.16 : 1);
+  return round2((price * r) / (1 - Math.pow(1 + r, -months)));
+}
+
+export const instPaid = (i) => Math.min(i.months, (Number(i.initialPaid) || 0) + (i.payments?.length || 0));
+export const instDone = (i) => instPaid(i) >= i.months;
+export const instTotalToPay = (i) => round2(i.monthly * i.months);
+export const instInterest = (i) => (i.type === 'interes' ? Math.max(0, round2(instTotalToPay(i) - i.price)) : 0);
+export const instPaidAmount = (i) => round2(i.monthly * instPaid(i));
+export const instRemaining = (i) => round2(i.monthly * (i.months - instPaid(i)));
+export const instDueDate = (i, k) => addMonths(i.firstDate, k);
+export const instNextDate = (i) => (instDone(i) ? null : instDueDate(i, instPaid(i)));
+export const instEndDate = (i) => instDueDate(i, i.months - 1);
+export const instProgress = (i) => (i.months ? instPaid(i) / i.months : 0);
+
+/** 'done' | 'late' | 'soon' | 'ok' */
+export function instStatus(i) {
+  if (instDone(i)) return 'done';
+  const d = daysFromToday(instNextDate(i));
+  if (d < 0) return 'late';
+  if (d <= (state.settings.alertDays ?? 5)) return 'soon';
+  return 'ok';
+}
+/** Monto comprometido de mensualidades en un mes (AAAA-MM). */
+export function instDueInMonth(i, key) {
+  let total = 0;
+  for (let k = 0; k < i.months; k++) {
+    const mk = monthKey(instDueDate(i, k));
+    if (mk === key) total += i.monthly;
+    if (mk > key) break;
+  }
+  return total;
+}
+export const cardsMonthly = (key = currentMonthKey()) => round2(sum(state.installments, (i) => instDueInMonth(i, key)));
+
+/* =================== Historial / frecuencias =================== */
+function avgInterval(dates) {
+  const uniq = [...new Set(dates)].sort();
+  if (uniq.length < 2) return null;
+  const gaps = [];
+  for (let k = 1; k < uniq.length; k++) gaps.push(diffDays(uniq[k - 1], uniq[k]));
+  // Promedio de los últimos 6 intervalos (más fiel al hábito actual).
+  const last = gaps.slice(-6);
+  return sum(last) / last.length;
+}
+
+/* =================== Productos =================== */
+export const sortedPurchases = (p) => [...(p.purchases || [])].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+export function productStats(p) {
+  const ps = sortedPurchases(p);
+  const last = ps[ps.length - 1] || null;
+  const prev = ps[ps.length - 2] || null;
+  const prices = ps.map((x) => Number(x.price) || 0).filter((x) => x > 0);
+  const freq = avgInterval(ps.map((x) => x.date));
+  const next = last && freq ? addDays(last.date, freq) : null;
+  const change = last && prev && prev.price ? ((last.price - prev.price) / prev.price) * 100 : null;
+  return {
+    purchases: ps,
+    count: ps.length,
+    last,
+    lastPrice: last ? Number(last.price) : null,
+    avgPrice: prices.length ? sum(prices) / prices.length : null,
+    minPrice: prices.length ? Math.min(...prices) : null,
+    maxPrice: prices.length ? Math.max(...prices) : null,
+    change,
+    freq,
+    next,
+    totalSpent: sum(ps, (x) => (Number(x.qty) || 1) * (Number(x.price) || 0)),
+    totalQty: sum(ps, (x) => Number(x.qty) || 0)
+  };
+}
+export function productNeedsBuy(p, st = productStats(p)) {
+  const low = Number(p.minStock) > 0 ? Number(p.stock) <= Number(p.minStock) : Number(p.stock) <= 0 && st.count > 0;
+  const due = st.next ? daysFromToday(st.next) <= 2 : false;
+  return low || due;
+}
+export const productsSpentInMonth = (key) =>
+  round2(sum(state.products, (p) => sum((p.purchases || []).filter((x) => monthKey(x.date) === key), (x) => (Number(x.qty) || 1) * (Number(x.price) || 0))));
+
+/* =================== Servicios =================== */
+export function serviceStats(s) {
+  const ps = [...(s.payments || [])].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const last = ps[ps.length - 1] || null;
+  const prev = ps[ps.length - 2] || null;
+  const learned = avgInterval(ps.map((x) => x.date));
+  const freq = learned || Number(s.freqDays) || null;
+  const next = last && freq ? addDays(last.date, freq) : null;
+  const elapsed = last ? diffDays(last.date, todayISO()) : null;
+  const amounts = ps.map((x) => Number(x.amount) || 0);
+  return {
+    payments: ps,
+    count: ps.length,
+    last,
+    lastAmount: last ? Number(last.amount) : null,
+    avgAmount: amounts.length ? sum(amounts) / amounts.length : null,
+    change: last && prev && prev.amount ? ((last.amount - prev.amount) / prev.amount) * 100 : null,
+    freq,
+    learned: !!learned,
+    next,
+    daysLeft: next ? daysFromToday(next) : null,
+    cycle: last && freq ? clamp(elapsed / freq, 0, 1.2) : 0,
+    totalSpent: sum(amounts),
+    monthlyAvg: freq ? (sum(amounts) / amounts.length) * (30.4 / freq) : null
+  };
+}
+export const servicesSpentInMonth = (key) =>
+  round2(sum(state.services, (s) => sum((s.payments || []).filter((x) => monthKey(x.date) === key), (x) => x.amount)));
+
+/* =================== Metas =================== */
+export function goalStats(g) {
+  const saved = round2(sum(g.contributions || [], (c) => c.amount));
+  const remaining = Math.max(0, round2(g.price - saved));
+  const months = g.targetDate ? Math.max(1, Math.ceil(diffDays(todayISO(), g.targetDate) / 30.4)) : null;
+  return {
+    saved, remaining,
+    progress: g.price ? clamp(saved / g.price, 0, 1) : 0,
+    months,
+    perMonth: months && remaining ? round2(remaining / months) : 0,
+    overdue: g.targetDate ? daysFromToday(g.targetDate) < 0 && remaining > 0 : false
+  };
+}
+export const savingsInMonth = (key) =>
+  round2(sum(state.goals, (g) => sum((g.contributions || []).filter((c) => monthKey(c.date) === key && c.amount > 0), (c) => c.amount)));
+
+/* =================== Plan / resumen mensual =================== */
+export const incomeTotal = () => round2(sum(state.plan.income || [], (x) => x.amount));
+
+export function monthSummary(key = currentMonthKey()) {
+  const productos = productsSpentInMonth(key);
+  const servicios = servicesSpentInMonth(key);
+  const tarjetas = cardsMonthly(key);
+  const ahorro = savingsInMonth(key);
+  const income = incomeTotal();
+  const spent = round2(productos + servicios + tarjetas);
+  return { key, income, productos, servicios, tarjetas, ahorro, spent, available: round2(income - spent - ahorro) };
+}
+
+export function history(months = 6, endKey = currentMonthKey()) {
+  const out = [];
+  for (let k = months - 1; k >= 0; k--) {
+    const key = shiftMonthKey(endKey, -k);
+    out.push({ key, productos: productsSpentInMonth(key), servicios: servicesSpentInMonth(key), tarjetas: cardsMonthly(key), ahorro: savingsInMonth(key) });
+  }
+  return out;
+}
+
+/** Puntaje de salud financiera 0-100 con factores explicados. */
+export function health(key = currentMonthKey()) {
+  const m = monthSummary(key);
+  const income = m.income;
+  const factors = [];
+  if (!income) {
+    return { score: null, label: 'Sin datos', color: 'var(--text-3)', factors: [{ ic: '💼', tone: 'blue', t: 'Agrega tu sueldo', d: 'Con tu ingreso mensual calculo tu salud financiera.' }] };
+  }
+  let score = 0;
+
+  // 1) Endeudamiento con tarjetas (30 pts)
+  const debtRatio = m.tarjetas / income;
+  const dPts = debtRatio <= 0.15 ? 30 : debtRatio <= 0.25 ? 24 : debtRatio <= 0.35 ? 15 : debtRatio <= 0.45 ? 7 : 0;
+  score += dPts;
+  factors.push({ ic: '💳', tone: dPts >= 24 ? 'green' : dPts >= 15 ? 'orange' : 'red', t: `Mensualidades: ${(debtRatio * 100).toFixed(0)}% de tu ingreso`, d: dPts >= 24 ? 'Nivel sano (ideal menos de 25%).' : dPts >= 15 ? 'Cuidado: evita nuevas compras a meses.' : 'Endeudamiento alto, prioriza liquidar.' });
+
+  // 2) Tasa de ahorro (25 pts)
+  const saveRate = (income - m.spent) / income;
+  const sPts = saveRate >= 0.2 ? 25 : saveRate >= 0.1 ? 18 : saveRate >= 0.05 ? 10 : saveRate > 0 ? 5 : 0;
+  score += sPts;
+  factors.push({ ic: '🐷', tone: sPts >= 18 ? 'green' : sPts >= 10 ? 'orange' : 'red', t: `Te queda ${(saveRate * 100).toFixed(0)}% después de gastos`, d: sPts >= 18 ? 'Excelente margen para ahorrar.' : 'Meta: conservar al menos 20% de tu ingreso.' });
+
+  // 3) Apego al presupuesto (20 pts)
+  const b = state.plan.budgets || {};
+  const cats = ['productos', 'servicios', 'tarjetas'].filter((c) => Number(b[c]) > 0);
+  if (cats.length) {
+    const over = cats.filter((c) => m[c] > b[c] * 1.0001);
+    const bPts = Math.round(20 * (1 - over.length / cats.length));
+    score += bPts;
+    factors.push({ ic: '🎯', tone: over.length === 0 ? 'green' : over.length === 1 ? 'orange' : 'red', t: over.length ? `Excedido en ${over.length} apartado${over.length > 1 ? 's' : ''}` : 'Dentro del presupuesto', d: over.length ? 'Revisa: ' + over.join(', ') + '.' : 'Vas bien con tus apartados este mes.' });
+  } else {
+    score += 10;
+    factors.push({ ic: '🎯', tone: 'blue', t: 'Define tu presupuesto', d: 'Asigna montos a cada apartado en "Editar plan".' });
+  }
+
+  // 4) Compras con interés (15 pts)
+  const active = state.installments.filter((i) => !instDone(i));
+  const withInt = active.filter((i) => i.type === 'interes');
+  const intLeft = sum(withInt, (i) => instInterest(i) * (1 - instProgress(i)));
+  const iPts = withInt.length === 0 ? 15 : withInt.length === 1 ? 8 : 3;
+  score += iPts;
+  factors.push({ ic: '📈', tone: iPts === 15 ? 'green' : iPts >= 8 ? 'orange' : 'red', t: withInt.length ? `${withInt.length} compra${withInt.length > 1 ? 's' : ''} con intereses` : 'Sin compras con intereses', d: withInt.length ? `≈ ${Math.round(intLeft).toLocaleString('es-MX')} MXN de intereses por pagar. Adelantar pagos ahorra dinero.` : 'Bien: solo MSI o contado.' });
+
+  // 5) Pagos al corriente (10 pts)
+  const late = active.filter((i) => instStatus(i) === 'late');
+  const lPts = late.length === 0 ? 10 : 0;
+  score += lPts;
+  factors.push({ ic: late.length ? '⚠️' : '✅', tone: late.length ? 'red' : 'green', t: late.length ? `${late.length} pago${late.length > 1 ? 's' : ''} vencido${late.length > 1 ? 's' : ''}` : 'Pagos al corriente', d: late.length ? 'Regístralos si ya pagaste o págalos para evitar recargos.' : 'No tienes mensualidades atrasadas.' });
+
+  score = clamp(Math.round(score), 0, 100);
+  const label = score >= 80 ? 'Excelente' : score >= 65 ? 'Buena' : score >= 45 ? 'Regular' : 'En riesgo';
+  const color = score >= 80 ? 'var(--accent)' : score >= 65 ? '#34c759' : score >= 45 ? 'var(--orange)' : 'var(--red)';
+  return { score, label, color, factors };
+}
+
+/** Próximos eventos (pagos, servicios, compras) en los siguientes `days` días, incluye vencidos. */
+export function upcoming(days = 30) {
+  const out = [];
+  for (const i of state.installments) {
+    if (instDone(i)) continue;
+    const date = instNextDate(i);
+    const d = daysFromToday(date);
+    if (d <= days) out.push({ kind: 'inst', id: i.id, name: i.name, date, d, amount: i.monthly, obj: i });
+  }
+  for (const s of state.services) {
+    const st = serviceStats(s);
+    if (st.next && st.daysLeft <= days) out.push({ kind: 'serv', id: s.id, name: s.name, date: st.next, d: st.daysLeft, amount: st.lastAmount, obj: s });
+  }
+  return out.sort((a, b) => a.d - b.d);
+}
+
+export const alertCount = () => state.installments.filter((i) => ['late', 'soon'].includes(instStatus(i))).length;

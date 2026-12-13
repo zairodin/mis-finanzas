@@ -1,0 +1,148 @@
+// Arranque de la app: navegación, barra superior, avisos y service worker.
+import { state, load, subscribe, saveSettings } from './store.js';
+import { hydrateImages, toast } from './ui.js';
+import { alertCount, instDone, instStatus, instNextDate } from './calc.js';
+import { money, todayISO, relDays } from './utils.js';
+import * as resumen from './views/resumen.js';
+import * as meses from './views/meses.js';
+import * as productos from './views/productos.js';
+import * as servicios from './views/servicios.js';
+import * as metas from './views/metas.js';
+import * as ajustes from './views/ajustes.js';
+
+const VIEWS = { resumen, meses, productos, servicios, metas, ajustes };
+const TAB_OF = { ajustes: 'resumen' };
+
+const $ = (id) => document.getElementById(id);
+const viewEl = $('view');
+const topbar = $('topbar');
+const fab = $('fab');
+let currentFab = null;
+let lastRoute = '';
+const scrollMemo = {};
+
+function parseRoute() {
+  const [name = 'resumen', id = ''] = location.hash.replace(/^#\/?/, '').split('/');
+  return { name: VIEWS[name] ? name : 'resumen', id: decodeURIComponent(id) };
+}
+
+function render() {
+  if (!state.ready) return;
+  const { name, id } = parseRoute();
+  const routeKey = `${name}/${id}`;
+  const sameRoute = routeKey === lastRoute;
+  if (!sameRoute && lastRoute) scrollMemo[lastRoute] = window.scrollY;
+  const keepScroll = sameRoute ? window.scrollY : (scrollMemo[routeKey] ?? 0);
+
+  const out = VIEWS[name].render({ id });
+
+  // Barra superior
+  $('largeTitle').textContent = out.title || '';
+  $('smallTitle').textContent = out.title || '';
+  const back = $('backBtn');
+  back.hidden = !out.back;
+  back.onclick = () => { if (history.length > 1 && lastNav) history.back(); else location.hash = out.back; };
+  const actions = $('topActions');
+  actions.innerHTML = out.actions || '';
+  out.topMount?.(actions);
+
+  // Contenido
+  viewEl.innerHTML = out.html;
+  if (!sameRoute) { viewEl.style.animation = 'none'; void viewEl.offsetWidth; viewEl.style.animation = ''; }
+  out.mount?.(viewEl);
+  hydrateImages(viewEl);
+  hydrateImages(actions);
+
+  // Botón flotante
+  currentFab = out.fab || null;
+  fab.hidden = !currentFab;
+
+  // Pestañas
+  const tab = TAB_OF[name] || name;
+  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
+  updateBadges();
+
+  window.scrollTo(0, keepScroll);
+  onScroll();
+  lastRoute = routeKey;
+}
+
+let lastNav = false;
+window.addEventListener('hashchange', () => { lastNav = true; render(); });
+window.addEventListener('rerender', render);
+fab.addEventListener('click', () => currentFab?.());
+
+// Título pequeño al hacer scroll (estilo iOS)
+function onScroll() { topbar.classList.toggle('compact', window.scrollY > 44); }
+window.addEventListener('scroll', onScroll, { passive: true });
+
+// Tocar la pestaña activa regresa a la lista / arriba
+document.querySelectorAll('.tabbar a').forEach((a) => a.addEventListener('click', (e) => {
+  const { name, id } = parseRoute();
+  if ((TAB_OF[name] || name) === a.dataset.tab && !id && name === a.dataset.tab) {
+    e.preventDefault();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}));
+
+/* ---------- Avisos ---------- */
+function updateBadges() {
+  const n = alertCount();
+  const tab = document.querySelector('.tabbar a[data-tab="meses"]');
+  let b = tab.querySelector('.tab-badge');
+  if (n) {
+    if (!b) { b = document.createElement('span'); b.className = 'tab-badge'; tab.append(b); }
+    b.textContent = n;
+  } else b?.remove();
+  try { if (n) navigator.setAppBadge?.(n); else navigator.clearAppBadge?.(); } catch { /* sin soporte */ }
+}
+
+async function checkAlerts() {
+  const s = state.settings;
+  if (!s.notif || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if (s.lastNotif === todayISO()) return;
+  const due = state.installments.filter((i) => !instDone(i) && ['late', 'soon'].includes(instStatus(i)));
+  if (!due.length) return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  for (const i of due.slice(0, 5)) {
+    const late = instStatus(i) === 'late';
+    const title = late ? `⚠️ Pago vencido: ${i.name}` : `⏰ Pago próximo: ${i.name}`;
+    const body = `${money(i.monthly)} · ${relDays(instNextDate(i))}`;
+    try {
+      if (reg) await reg.showNotification(title, { body, icon: './icons/icon-192.png', badge: './icons/icon-192.png', tag: i.id });
+      else new Notification(title, { body });
+    } catch { /* algunos navegadores no permiten notificar aquí */ }
+  }
+  await saveSettings({ lastNotif: todayISO() });
+}
+window.addEventListener('check-alerts', checkAlerts);
+
+/* ---------- Service worker ---------- */
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));
+  });
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || !hadController) return;
+    reloaded = true;
+    toast('Actualizando a la nueva versión…');
+    setTimeout(() => location.reload(), 600);
+  });
+}
+const hadController = !!navigator.serviceWorker?.controller;
+
+/* ---------- Inicio ---------- */
+(async function start() {
+  try {
+    await load();
+  } catch (e) {
+    viewEl.innerHTML = `<div class="empty"><div class="em">⚠️</div><h3>No se pudo abrir la base de datos</h3><p>${e.message}</p></div>`;
+    return;
+  }
+  if (!location.hash) history.replaceState(null, '', '#/resumen');
+  subscribe(render);
+  render();
+  checkAlerts();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkAlerts(); } });
+})();

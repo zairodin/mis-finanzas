@@ -1,0 +1,251 @@
+// Componentes de interfaz: hojas modales, avisos, confirmaciones, selector de foto.
+import { esc, compressImage } from './utils.js';
+import { saveImage, imageURL } from './store.js';
+
+/* ---------- Toast ---------- */
+let toastTimer;
+export function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+export function haptic() { try { navigator.vibrate?.(8); } catch { /* iOS no vibra desde web */ } }
+
+/* ---------- Hoja inferior (bottom sheet) ---------- */
+/**
+ * openSheet({ title, body, saveLabel, onSave, onMount, cancelLabel })
+ * onSave(sheetEl) → devuelve false para mantener abierta.
+ */
+export function openSheet({ title = '', body = '', saveLabel = 'Guardar', onSave, onMount, cancelLabel = 'Cancelar', raw = false }) {
+  const root = document.getElementById('sheetRoot');
+  const backdrop = document.createElement('div');
+  backdrop.className = 'sheet-backdrop';
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  sheet.innerHTML = raw ? body : `
+    <div class="sheet-grabber"></div>
+    <div class="sheet-head">
+      <button type="button" data-sheet="cancel">${esc(cancelLabel)}</button>
+      <div class="t">${esc(title)}</div>
+      ${onSave ? `<button type="button" class="primary" data-sheet="save">${esc(saveLabel)}</button>` : '<button type="button" style="visibility:hidden">.</button>'}
+    </div>
+    <div class="sheet-body">${body}</div>`;
+  root.append(backdrop, sheet);
+  document.body.style.overflow = 'hidden';
+  requestAnimationFrame(() => { backdrop.classList.add('show'); sheet.classList.add('show'); });
+
+  let closed = false;
+  const close = () => {
+    if (closed) return; closed = true;
+    backdrop.classList.remove('show'); sheet.classList.remove('show');
+    setTimeout(() => {
+      backdrop.remove(); sheet.remove();
+      if (!root.children.length) document.body.style.overflow = '';
+    }, 320);
+  };
+  backdrop.addEventListener('click', close);
+  sheet.querySelector('[data-sheet="cancel"]')?.addEventListener('click', close);
+  const saveBtn = sheet.querySelector('[data-sheet="save"]');
+  saveBtn?.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    try {
+      const r = await onSave(sheet);
+      if (r !== false) close();
+    } catch (e) {
+      console.error(e);
+      toast(e.message || 'Ocurrió un error');
+    } finally { saveBtn.disabled = false; }
+  });
+  // Arrastrar hacia abajo para cerrar
+  const grab = sheet.querySelector('.sheet-grabber');
+  const head = sheet.querySelector('.sheet-head');
+  let startY = null, dy = 0;
+  const onStart = (e) => { startY = e.touches[0].clientY; sheet.style.transition = 'none'; };
+  const onMove = (e) => { if (startY == null) return; dy = Math.max(0, e.touches[0].clientY - startY); sheet.style.transform = `translateY(${dy}px)`; };
+  const onEnd = () => { if (startY == null) return; sheet.style.transition = ''; sheet.style.transform = ''; if (dy > 120) close(); startY = null; dy = 0; };
+  [grab, head].forEach((el) => { if (!el) return; el.addEventListener('touchstart', onStart, { passive: true }); el.addEventListener('touchmove', onMove, { passive: true }); el.addEventListener('touchend', onEnd); });
+
+  onMount?.(sheet, close);
+  hydrateImages(sheet);
+  return { sheet, close };
+}
+
+/* ---------- Confirmación estilo iOS ---------- */
+export function confirmSheet({ title, message = '', confirm = 'Eliminar', destructive = true }) {
+  return new Promise((resolve) => {
+    const { sheet, close } = openSheet({
+      raw: true,
+      body: `<div class="action-sheet">
+        <div class="group">
+          <div class="msg"><b>${esc(title)}</b>${esc(message)}</div>
+          <button class="after-msg ${destructive ? 'destructive' : ''}" data-ok>${esc(confirm)}</button>
+        </div>
+        <div class="group"><button class="cancel" data-no>Cancelar</button></div>
+      </div>`
+    });
+    sheet.style.background = 'transparent';
+    sheet.style.boxShadow = 'none';
+    sheet.querySelector('[data-ok]').onclick = () => { close(); resolve(true); };
+    sheet.querySelector('[data-no]').onclick = () => { close(); resolve(false); };
+    sheet.previousElementSibling.addEventListener('click', () => resolve(false));
+  });
+}
+
+/** Menú de acciones estilo iOS. options: [{label, value, destructive}] */
+export function actionSheet(title, options) {
+  return new Promise((resolve) => {
+    const { sheet, close } = openSheet({
+      raw: true,
+      body: `<div class="action-sheet">
+        <div class="group">
+          ${title ? `<div class="msg">${esc(title)}</div>` : ''}
+          ${options.map((o, k) => `<button class="${title ? 'after-msg' : ''} ${o.destructive ? 'destructive' : ''}" data-k="${k}">${esc(o.label)}</button>`).join('')}
+        </div>
+        <div class="group"><button class="cancel" data-no>Cancelar</button></div>
+      </div>`
+    });
+    sheet.style.background = 'transparent';
+    sheet.style.boxShadow = 'none';
+    sheet.querySelectorAll('[data-k]').forEach((b) => { b.onclick = () => { close(); resolve(options[+b.dataset.k].value); }; });
+    sheet.querySelector('[data-no]').onclick = () => { close(); resolve(null); };
+    sheet.previousElementSibling.addEventListener('click', () => resolve(null));
+  });
+}
+
+/* ---------- Imágenes ---------- */
+/** Sustituye <img data-img="id"> por la imagen guardada. */
+export async function hydrateImages(root = document) {
+  const imgs = root.querySelectorAll('img[data-img]');
+  for (const img of imgs) {
+    const id = img.dataset.img;
+    if (!id) continue;
+    const url = await imageURL(id);
+    if (url) img.src = url; else img.remove();
+  }
+}
+
+/** Miniatura: foto si existe, si no emoji. */
+export function thumb(obj, cls = '', fallback = '📦') {
+  if (obj?.imageId) return `<div class="thumb ${cls}"><img data-img="${esc(obj.imageId)}" alt=""></div>`;
+  return `<div class="thumb ${cls}">${esc(obj?.emoji || fallback)}</div>`;
+}
+
+/**
+ * Selector de foto para formularios. Devuelve HTML; luego llamar bindPhotoPicker(sheet, obj).
+ * Al guardar usar await picker.commit() → imageId final.
+ */
+export function photoPickerHTML(obj, fallback = '📷') {
+  return `<div class="photo-picker" data-photo>
+    <label class="ph">
+      ${obj?.imageId ? `<img data-img="${esc(obj.imageId)}" alt="">` : `<span data-emoji>${esc(obj?.emoji || fallback)}</span>`}
+      <span class="cam"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+      <input type="file" accept="image/*">
+    </label>
+    <div class="acts">
+      <button type="button" class="link-btn" data-photo-emoji>Elegir ícono</button>
+      <button type="button" class="link-btn" data-photo-remove ${obj?.imageId ? '' : 'hidden'} style="color:var(--red)">Quitar foto</button>
+    </div>
+  </div>`;
+}
+
+const EMOJIS = ['🏍️', '🚗', '📱', '💻', '📺', '🧊', '🛋️', '🛏️', '🎮', '⌚', '👟', '🎧', '📷', '🚲', '🏠', '✈️',
+  '🛒', '🥛', '🥚', '🍞', '🍎', '🥩', '🍗', '🧀', '☕', '🥤', '🍝', '🧂', '🧻', '🧴', '🧼', '🪥',
+  '🧺', '🧽', '🐶', '🐱', '💊', '👶', '🔥', '💡', '🚰', '🌐', '📞', '🎬', '🏋️', '🛡️', '🚿', '⛽',
+  '🎓', '🏖️', '⛑️', '💍', '🎁', '🪴', '🔧', '📦', '💳', '💰', '🐷', '🎯', '🧾', '⭐'];
+
+export function bindPhotoPicker(sheet, obj = {}) {
+  const box = sheet.querySelector('[data-photo]');
+  const ph = box.querySelector('.ph');
+  const input = box.querySelector('input[type=file]');
+  const rmBtn = box.querySelector('[data-photo-remove]');
+  const state = { blob: null, removed: false, emoji: obj.emoji || null };
+
+  const showImg = (url) => {
+    ph.querySelector('img, [data-emoji]')?.remove();
+    const img = document.createElement('img'); img.src = url; img.alt = '';
+    ph.prepend(img);
+    rmBtn.hidden = false;
+  };
+  const showEmoji = (e) => {
+    ph.querySelector('img, [data-emoji]')?.remove();
+    const s = document.createElement('span'); s.dataset.emoji = ''; s.textContent = e;
+    ph.prepend(s);
+  };
+
+  input.addEventListener('change', async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      state.blob = await compressImage(f);
+      state.removed = false;
+      showImg(URL.createObjectURL(state.blob));
+    } catch (e) { toast(e.message); }
+  });
+  rmBtn.addEventListener('click', () => {
+    state.blob = null; state.removed = true; rmBtn.hidden = true;
+    showEmoji(state.emoji || '📷');
+  });
+  box.querySelector('[data-photo-emoji]').addEventListener('click', () => {
+    const { sheet: es, close } = openSheet({
+      title: 'Elige un ícono', cancelLabel: 'Cerrar',
+      body: `<div class="form-group"><div class="emoji-grid">${EMOJIS.map((e) => `<button type="button" class="${e === state.emoji ? 'active' : ''}">${e}</button>`).join('')}</div></div>`
+    });
+    es.querySelectorAll('.emoji-grid button').forEach((b) => {
+      b.onclick = () => {
+        state.emoji = b.textContent;
+        if (!state.blob && (state.removed || !obj.imageId)) showEmoji(state.emoji);
+        close();
+      };
+    });
+  });
+
+  return {
+    get emoji() { return state.emoji; },
+    setEmoji(e) {
+      state.emoji = e;
+      if (!state.blob && (state.removed || !obj.imageId)) showEmoji(e);
+    },
+    /** Guarda la foto nueva (si hay) y devuelve el imageId final. */
+    async commit() {
+      if (state.blob) return saveImage(state.blob);
+      if (state.removed) return null;
+      return obj.imageId || null;
+    },
+    /** imageId anterior que debe borrarse después de guardar */
+    get oldToDelete() { return (state.blob || state.removed) ? obj.imageId : null; }
+  };
+}
+
+/* ---------- Campos ---------- */
+export const field = (label, input, cls = '') => `<div class="field ${cls}"><label>${esc(label)}</label>${input}</div>`;
+export const segmented = (name, options, value) =>
+  `<div class="segmented" data-seg="${name}">${options.map(([v, l]) => `<button type="button" data-v="${esc(v)}" class="${v === value ? 'active' : ''}">${esc(l)}</button>`).join('')}</div>`;
+export function bindSegmented(root, name, onChange) {
+  const seg = root.querySelector(`[data-seg="${name}"]`);
+  if (!seg) return () => null;
+  seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    seg.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    onChange?.(b.dataset.v);
+  }));
+  return () => seg.querySelector('.active')?.dataset.v;
+}
+export const val = (root, name) => root.querySelector(`[name="${name}"]`)?.value?.trim() ?? '';
+
+export const CHEV = '<svg class="chev" viewBox="0 0 8 13"><path d="M1.5 1.5l5 5-5 5"/></svg>';
+export const ICONS = {
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  left: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  right: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+  cart: '<svg viewBox="0 0 24 24"><path d="M3 4h2.2l2.3 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.1"/></svg>'
+};
