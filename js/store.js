@@ -3,6 +3,8 @@ import * as db from './db.js';
 import { uid, todayISO, addDays, addMonths, blobToDataURL, dataURLToBlob } from './utils.js';
 
 export const DEFAULT_SETTINGS = { alertDays: 5, notif: false, lastNotif: '', backupAt: '' };
+/** Ajustes propios de cada dispositivo: no se sincronizan. */
+export const LOCAL_SETTINGS = ['notif', 'lastNotif', 'backupAt'];
 export const DEFAULT_PLAN = {
   income: [{ id: 'sueldo', name: 'Sueldo mensual', amount: 0 }],
   budgets: { productos: 0, servicios: 0, tarjetas: 0, ahorro: 0 }
@@ -15,10 +17,22 @@ export const state = {
   ready: false
 };
 
-const COLLECTIONS = ['cards', 'installments', 'products', 'services', 'goals'];
+export const COLLECTIONS = ['cards', 'installments', 'products', 'services', 'goals'];
 const listeners = new Set();
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
-const emit = () => listeners.forEach((fn) => fn());
+export const emit = () => listeners.forEach((fn) => fn());
+
+/* ---------- Ganchos de sincronización (los registra sync.js) ---------- */
+let changeHook = null;      // (coll, id, deleted) → marca el cambio para subirlo a la nube
+let remoteImage = null;     // (id) → Promise<Blob|null> descarga una foto que no está en este dispositivo
+export function setSyncHooks({ onChange, fetchImage }) { changeHook = onChange; remoteImage = fetchImage; }
+const changed = (coll, id, deleted = false) => { try { changeHook?.(coll, id, deleted); } catch (e) { console.warn(e); } };
+/** Marca todo lo local como pendiente de subir (primer inicio de sesión, importación, ejemplo). */
+export async function markAllChanged() {
+  COLLECTIONS.forEach((c) => state[c].forEach((o) => changed(c, o.id)));
+  changed('kv', 'settings'); changed('kv', 'plan');
+  (await db.getAll('images')).forEach((r) => changed('images', r.id));
+}
 
 export async function load() {
   const [cards, installments, products, services, goals, kv] = await Promise.all(
@@ -43,6 +57,7 @@ export async function save(coll, obj) {
   const i = list.findIndex((x) => x.id === obj.id);
   if (i >= 0) list[i] = obj; else list.push(obj);
   await db.put(coll, obj);
+  changed(coll, obj.id);
   emit();
   return obj;
 }
@@ -50,6 +65,7 @@ export async function remove(coll, id) {
   const obj = state[coll].find((x) => x.id === id);
   state[coll] = state[coll].filter((x) => x.id !== id);
   await db.del(coll, id);
+  changed(coll, id, true);
   if (obj?.imageId) await deleteImage(obj.imageId);
   emit();
 }
@@ -58,11 +74,13 @@ export const find = (coll, id) => state[coll].find((x) => x.id === id);
 export async function saveSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   await db.put('kv', { key: 'settings', value: state.settings });
+  if (Object.keys(patch).some((k) => !LOCAL_SETTINGS.includes(k))) changed('kv', 'settings');
   emit();
 }
 export async function savePlan(plan) {
   state.plan = plan;
   await db.put('kv', { key: 'plan', value: plan });
+  changed('kv', 'plan');
   emit();
 }
 
@@ -71,6 +89,7 @@ const imgCache = new Map();
 export async function saveImage(blob) {
   const id = 'img_' + uid();
   await db.put('images', { id, blob, type: blob.type });
+  changed('images', id);
   return id;
 }
 export async function deleteImage(id) {
@@ -79,11 +98,16 @@ export async function deleteImage(id) {
   if (url) URL.revokeObjectURL(url);
   imgCache.delete(id);
   await db.del('images', id);
+  changed('images', id, true);
 }
 export async function imageURL(id) {
   if (!id) return null;
   if (imgCache.has(id)) return imgCache.get(id);
-  const rec = await db.get('images', id);
+  let rec = await db.get('images', id);
+  if (!rec && remoteImage) {
+    const blob = await remoteImage(id).catch(() => null);
+    if (blob) { rec = { id, blob, type: blob.type }; await db.put('images', rec); }
+  }
   if (!rec) return null;
   const url = URL.createObjectURL(rec.blob);
   imgCache.set(id, url);
@@ -100,15 +124,21 @@ export async function exportAll() {
 }
 export async function importAll(data) {
   if (!data || data.app !== 'mis-finanzas') throw new Error('El archivo no es un respaldo válido de Mis Finanzas.');
-  await wipe(false);
+  await wipe(false, true);
   for (const c of COLLECTIONS) await db.putMany(c, data[c] || []);
   for (const im of data.images || []) await db.put('images', { id: im.id, blob: await dataURLToBlob(im.data) });
   await db.put('kv', { key: 'settings', value: { ...DEFAULT_SETTINGS, ...(data.settings || {}) } });
   await db.put('kv', { key: 'plan', value: data.plan || DEFAULT_PLAN });
   await load();
+  await markAllChanged();
   emit();
 }
-export async function wipe(doEmit = true) {
+/** Borra los datos de este dispositivo. Con cloud=true también los marca como borrados en la nube. */
+export async function wipe(doEmit = true, cloud = false) {
+  if (cloud) {
+    COLLECTIONS.forEach((c) => state[c].forEach((o) => changed(c, o.id, true)));
+    (await db.getAll('images')).forEach((r) => changed('images', r.id, true));
+  }
   for (const s of db.STORES) await db.clear(s);
   imgCache.forEach((u) => URL.revokeObjectURL(u));
   imgCache.clear();
@@ -174,5 +204,35 @@ export async function loadDemo() {
     }
   });
   await load();
+  await markAllChanged();
   emit();
 }
+
+/* ---------- Aplicar cambios que llegan de la nube (sin volver a marcarlos) ---------- */
+export async function applyRemote(coll, id, data) {
+  if (coll === 'kv') {
+    if (!data) return;
+    if (id === 'settings') {
+      const local = Object.fromEntries(LOCAL_SETTINGS.map((k) => [k, state.settings[k]]));
+      state.settings = { ...DEFAULT_SETTINGS, ...data, ...local };
+      await db.put('kv', { key: 'settings', value: state.settings });
+    } else if (id === 'plan') {
+      state.plan = { ...structuredClone(DEFAULT_PLAN), ...data };
+      state.plan.budgets = { ...DEFAULT_PLAN.budgets, ...(state.plan.budgets || {}) };
+      await db.put('kv', { key: 'plan', value: state.plan });
+    }
+    return;
+  }
+  if (!COLLECTIONS.includes(coll)) return;
+  const list = state[coll];
+  const i = list.findIndex((x) => x.id === id);
+  if (!data) {
+    if (i >= 0) list.splice(i, 1);
+    await db.del(coll, id);
+  } else {
+    if (i >= 0) list[i] = data; else list.push(data);
+    await db.put(coll, data);
+  }
+}
+export const getImageBlob = async (id) => (await db.get('images', id))?.blob || null;
+export const hasLocalData = () => COLLECTIONS.some((c) => state[c].length) || state.plan.income.some((x) => x.amount);

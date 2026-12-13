@@ -9,6 +9,8 @@ import * as productos from './views/productos.js';
 import * as servicios from './views/servicios.js';
 import * as metas from './views/metas.js';
 import * as ajustes from './views/ajustes.js';
+import { enabled as syncEnabled, initSync, isLoggedIn, handleAuthRedirect, syncNow } from './sync.js';
+import { showAuth } from './views/login.js';
 
 const VIEWS = { resumen, meses, productos, servicios, metas, ajustes };
 const TAB_OF = { ajustes: 'resumen' };
@@ -140,9 +142,24 @@ const hadController = !!navigator.serviceWorker?.controller;
     viewEl.innerHTML = `<div class="empty"><div class="em">⚠️</div><h3>No se pudo abrir la base de datos</h3><p>${e.message}</p></div>`;
     return;
   }
+  initSync();
+  let redirect = null;
+  try { redirect = await handleAuthRedirect(); } catch (e) { redirect = { error: e.message }; }
   if (!location.hash) history.replaceState(null, '', '#/resumen');
   subscribe(render);
-  render();
-  checkAlerts();
+
+  const enter = () => { render(); checkAlerts(); syncNow(); };
+  if (syncEnabled && !isLoggedIn()) {
+    showAuth(enter, 'login');
+    if (redirect?.error) toast(redirect.error);
+  } else if (redirect?.type === 'recovery') {
+    render();
+    showAuth(enter, 'newpass');
+  } else {
+    enter();
+    if (redirect?.type === 'signup') toast('¡Correo confirmado! Bienvenido');
+  }
+  // Si la sesión se cierra o caduca, vuelve a pedir inicio de sesión.
+  window.addEventListener('auth-changed', () => { if (syncEnabled && !isLoggedIn()) showAuth(enter, 'login'); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkAlerts(); } });
 })();

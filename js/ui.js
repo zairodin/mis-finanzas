@@ -1,5 +1,6 @@
 // Componentes de interfaz: hojas modales, avisos, confirmaciones, selector de foto.
-import { esc, compressImage } from './utils.js';
+import { esc } from './utils.js';
+import { openImageEditor, imageFromClipboard } from './imageeditor.js';
 import { saveImage, imageURL } from './store.js';
 
 /* ---------- Toast ---------- */
@@ -147,7 +148,9 @@ export function photoPickerHTML(obj, fallback = '📷') {
       <input type="file" accept="image/*">
     </label>
     <div class="acts">
-      <button type="button" class="link-btn" data-photo-emoji>Elegir ícono</button>
+      <button type="button" class="link-btn" data-photo-emoji>Ícono</button>
+      <button type="button" class="link-btn" data-photo-paste>Pegar</button>
+      <button type="button" class="link-btn" data-photo-adjust hidden>Ajustar</button>
       <button type="button" class="link-btn" data-photo-remove ${obj?.imageId ? '' : 'hidden'} style="color:var(--red)">Quitar foto</button>
     </div>
   </div>`;
@@ -177,17 +180,31 @@ export function bindPhotoPicker(sheet, obj = {}) {
     ph.prepend(s);
   };
 
-  input.addEventListener('change', async () => {
-    const f = input.files?.[0];
-    if (!f) return;
+  const adjBtn = box.querySelector('[data-photo-adjust]');
+  let lastFile = null;
+  // Toda foto pasa por el editor (encuadre 4:3 + estilo) para mantener la armonía visual.
+  const edit = async (f) => {
     try {
-      state.blob = await compressImage(f);
+      const blob = await openImageEditor(f);
+      if (!blob) return;
+      lastFile = f;
+      state.blob = blob;
       state.removed = false;
-      showImg(URL.createObjectURL(state.blob));
+      adjBtn.hidden = false;
+      showImg(URL.createObjectURL(blob));
     } catch (e) { toast(e.message); }
+  };
+  input.addEventListener('change', () => {
+    const f = input.files?.[0];
+    input.value = '';
+    if (f) edit(f);
+  });
+  adjBtn.addEventListener('click', () => { if (lastFile) edit(lastFile); });
+  box.querySelector('[data-photo-paste]').addEventListener('click', async () => {
+    try { edit(await imageFromClipboard()); } catch (e) { toast(e.message); }
   });
   rmBtn.addEventListener('click', () => {
-    state.blob = null; state.removed = true; rmBtn.hidden = true;
+    state.blob = null; state.removed = true; rmBtn.hidden = true; adjBtn.hidden = true;
     showEmoji(state.emoji || '📷');
   });
   box.querySelector('[data-photo-emoji]').addEventListener('click', () => {

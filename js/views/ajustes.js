@@ -2,10 +2,12 @@
 import { state, remove, saveSettings, exportAll, importAll, wipe, loadDemo } from '../store.js';
 import { esc, fmtDate, todayISO, money } from '../utils.js';
 import { instDone, instPaid, instDueDate } from '../calc.js';
-import { toast, confirmSheet, segmented, bindSegmented, CHEV, ICONS } from '../ui.js';
+import { toast, confirmSheet, segmented, bindSegmented, CHEV, ICONS, openSheet, val } from '../ui.js';
+import { enabled as syncEnabled, currentUser, status as syncStatus, syncNow, signOut, pendingCount, updatePassword } from '../sync.js';
+import { relDays } from '../utils.js';
 import { openCardForm } from './meses.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.2.0';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
@@ -72,11 +74,44 @@ async function toggleNotifications(on) {
   }
 }
 
+function syncPill() {
+  const st = syncStatus;
+  const n = pendingCount();
+  if (st.state === 'syncing') return '<i class="dot" style="background:var(--blue)"></i>Sincronizando…';
+  if (st.state === 'offline') return `<i class="dot" style="background:var(--text-3)"></i>Sin conexión${n ? ` · ${n} cambio(s) por subir` : ''}`;
+  if (st.state === 'error') return `<i class="dot" style="background:var(--red)"></i>Error al sincronizar: ${esc(st.error)}`;
+  return `<i class="dot" style="background:var(--accent)"></i>${n ? `${n} cambio(s) por subir` : 'Sincronizado'}${st.lastSync ? ` · ${relTime(st.lastSync)}` : ''}`;
+}
+function relTime(iso) {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return 'justo ahora';
+  if (m < 60) return `hace ${m} min`;
+  if (m < 1440) return `hace ${Math.round(m / 60)} h`;
+  return relDays(iso.slice(0, 10));
+}
+window.addEventListener('sync-status', () => {
+  const el = document.querySelector('[data-syncpill]');
+  if (el) el.innerHTML = syncPill();
+});
+
 function render() {
   const s = state.settings;
   const usedBy = (cid) => state.installments.filter((i) => i.cardId === cid).length;
   const html = `
     ${!isStandalone() ? `<div class="alert blue"><div class="ic">📲</div><div class="small"><b>Instálala en tu iPhone</b><br>En Safari toca <b>Compartir</b> <span style="font-size:15px">⎋</span> → <b>Agregar a pantalla de inicio</b>. Así funciona sin conexión, a pantalla completa y con notificaciones.</div></div>` : ''}
+
+    ${syncEnabled && currentUser() ? `<div class="section-title">Cuenta</div>
+    <div class="card">
+      <div class="row">
+        <div class="thumb round">👤</div>
+        <div class="grow"><div class="bold ellipsis">${esc(currentUser().email || '')}</div><div class="sync-pill" data-syncpill>${syncPill()}</div></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn secondary" data-syncnow>🔄 Sincronizar</button>
+        <button class="btn danger" data-logout>Cerrar sesión</button>
+      </div>
+      <div class="center" style="margin-top:8px"><button class="link-btn" data-changepass>Cambiar contraseña</button></div>
+    </div>` : ''}
 
     <div class="section-title">Tarjetas de crédito <button class="link-btn" data-addcard>Agregar</button></div>
     ${state.cards.length ? `<div class="list">${state.cards.map((c) => `
@@ -103,7 +138,7 @@ function render() {
 
     <div class="section-title">Respaldo</div>
     <div class="card">
-      <p class="small muted" style="margin:0 0 10px">Tus datos se guardan solo en este iPhone. Haz un respaldo de vez en cuando (incluye fotos) y guárdalo en Archivos o iCloud Drive.</p>
+      <p class="small muted" style="margin:0 0 10px">${syncEnabled ? 'Tus datos se guardan en tu cuenta y en este dispositivo. Aun así, conviene tener un respaldo propio de vez en cuando' : 'Tus datos se guardan solo en este iPhone. Haz un respaldo'} de vez en cuando (incluye fotos) y guárdalo en Archivos o iCloud Drive.</p>
       ${s.backupAt ? `<p class="xs faint" style="margin:0 0 10px">Último respaldo: ${fmtDate(s.backupAt.slice(0, 10), true)}</p>` : ''}
       <div class="btn-row">
         <button class="btn tinted" data-export>⬆️ Exportar</button>
@@ -160,9 +195,40 @@ export function renderView() {
       });
       root.querySelector('[data-demo]')?.addEventListener('click', async () => { await loadDemo(); toast('Datos de ejemplo cargados'); location.hash = '#/resumen'; });
       root.querySelector('[data-wipe]').addEventListener('click', async () => {
-        if (!(await confirmSheet({ title: '¿Borrar todos los datos?', message: 'Esta acción no se puede deshacer. Te recomiendo exportar un respaldo antes.', confirm: 'Borrar todo' }))) return;
-        await wipe(); toast('Datos borrados'); location.hash = '#/resumen';
+        const msg = syncEnabled ? 'Se borrarán en este dispositivo y en tu cuenta (todos tus dispositivos). No se puede deshacer; te recomiendo exportar un respaldo antes.' : 'Esta acción no se puede deshacer. Te recomiendo exportar un respaldo antes.';
+        if (!(await confirmSheet({ title: '¿Borrar todos los datos?', message: msg, confirm: 'Borrar todo' }))) return;
+        await wipe(true, true); toast('Datos borrados'); location.hash = '#/resumen';
       });
+      root.querySelector('[data-syncnow]')?.addEventListener('click', async () => {
+        await syncNow();
+        toast(syncStatus.state === 'idle' ? 'Todo sincronizado' : syncStatus.error || 'Sin conexión');
+      });
+      root.querySelector('[data-logout]')?.addEventListener('click', async () => {
+        await syncNow().catch(() => {});
+        const n = pendingCount();
+        const ok = await confirmSheet({
+          title: '¿Cerrar sesión?',
+          message: n ? `Hay ${n} cambio(s) que no se han subido por falta de conexión. Si cierras sesión ahora se perderán.` : 'Tus datos siguen guardados en tu cuenta; se quitarán de este dispositivo hasta que vuelvas a entrar.',
+          confirm: 'Cerrar sesión'
+        });
+        if (!ok) return;
+        await signOut();
+        location.hash = '#/resumen';
+      });
+      root.querySelector('[data-changepass]')?.addEventListener('click', () => openSheet({
+        title: 'Cambiar contraseña',
+        body: `<div class="form-group">
+          <div class="field full"><input name="p1" type="password" autocomplete="new-password" placeholder="Nueva contraseña (mínimo 8)"></div>
+          <div class="field full"><input name="p2" type="password" autocomplete="new-password" placeholder="Repite la contraseña"></div>
+        </div>`,
+        async onSave(sheet) {
+          const p1 = val(sheet, 'p1'), p2 = val(sheet, 'p2');
+          if (p1.length < 8) { toast('Mínimo 8 caracteres'); return false; }
+          if (p1 !== p2) { toast('Las contraseñas no coinciden'); return false; }
+          await updatePassword(p1);
+          toast('Contraseña actualizada');
+        }
+      }));
     }
   };
 }
