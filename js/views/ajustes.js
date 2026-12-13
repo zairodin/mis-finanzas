@@ -7,7 +7,7 @@ import { enabled as syncEnabled, currentUser, status as syncStatus, syncNow, sig
 import { relDays } from '../utils.js';
 import { openCardForm } from './meses.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 

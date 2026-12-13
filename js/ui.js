@@ -161,6 +161,20 @@ const EMOJIS = ['🏍️', '🚗', '📱', '💻', '📺', '🧊', '🛋️', '�
   '🧺', '🧽', '🐶', '🐱', '💊', '👶', '🔥', '💡', '🚰', '🌐', '📞', '🎬', '🏋️', '🛡️', '🚿', '⛽',
   '🎓', '🏖️', '⛑️', '💍', '🎁', '🪴', '🔧', '📦', '💳', '💰', '🐷', '🎯', '🧾', '⭐'];
 
+/** Hoja para elegir un ícono. Devuelve el emoji o null. */
+export function pickEmoji(current) {
+  return new Promise((resolve) => {
+    const { sheet: es, close } = openSheet({
+      title: 'Elige un ícono', cancelLabel: 'Cerrar',
+      body: `<div class="form-group"><div class="emoji-grid">${EMOJIS.map((e) => `<button type="button" class="${e === current ? 'active' : ''}">${e}</button>`).join('')}</div></div>`
+    });
+    let picked = null;
+    es.querySelectorAll('.emoji-grid button').forEach((b) => { b.onclick = () => { picked = b.textContent; close(); }; });
+    const obs = new MutationObserver(() => { if (!es.isConnected) { obs.disconnect(); resolve(picked); } });
+    obs.observe(document.getElementById('sheetRoot'), { childList: true });
+  });
+}
+
 export function bindPhotoPicker(sheet, obj = {}) {
   const box = sheet.querySelector('[data-photo]');
   const ph = box.querySelector('.ph');

@@ -1,11 +1,12 @@
 // Inventario de productos: despensa, higiene, limpieza, insumos…
-import { state, save, remove, find, deleteImage } from '../store.js';
+import { state, save, remove, find, deleteImage, saveImage } from '../store.js';
+import { openImageEditor, imageFromClipboard } from '../imageeditor.js';
 import {
   money, esc, fmtDate, relDays, todayISO, uid, num, round2, currentMonthKey, freqLabel, normalize, monthShort, parseISO, daysFromToday
 } from '../utils.js';
 import { productStats, productNeedsBuy, productsSpentInMonth } from '../calc.js';
 import {
-  openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages
+  openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages, pickEmoji
 } from '../ui.js';
 import { lineChart } from '../charts.js';
 
@@ -194,7 +195,15 @@ export function openQuickPurchase(preselectId) {
         el.className = 'ticket-line';
         const st = product ? productStats(product) : null;
         el.innerHTML = `
-          <input class="name-in" placeholder="Producto (ej. Leche 1L)" value="${esc(product?.name || '')}" autocomplete="off" autocapitalize="sentences">
+          <div class="tl-head">
+            <label class="tl-media" aria-label="Foto del producto"><span data-media></span>
+              <span class="cam"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+              <input type="file" accept="image/*" hidden></label>
+            <div class="grow" style="min-width:0">
+              <input class="name-in" placeholder="Producto (ej. Leche 1L)" value="${esc(product?.name || '')}" autocomplete="off" autocapitalize="sentences">
+              <div class="tl-acts"><button type="button" data-photo>Foto</button><button type="button" data-icon>Ícono</button><button type="button" data-paste>Pegar</button><button type="button" data-rmphoto hidden>Quitar foto</button></div>
+            </div>
+          </div>
           <button type="button" class="rm" aria-label="Quitar">✕</button>
           <div class="grid">
             <div><label>Cantidad</label><input data-qty inputmode="decimal" value="1"></div>
@@ -209,6 +218,37 @@ export function openQuickPurchase(preselectId) {
 
         const nameIn = el.querySelector('.name-in');
         const hint = el.querySelector('[data-hint]');
+        // ---- Foto o ícono de la línea ----
+        const mediaEl = el.querySelector('[data-media]');
+        const fileIn = el.querySelector('.tl-media input');
+        const rmPhoto = el.querySelector('[data-rmphoto]');
+        l.blob = null; l.emoji = null; l.removed = false;
+        const current = () => (l.productId ? find('products', l.productId) : null);
+        const renderMedia = () => {
+          const p = current();
+          let html;
+          if (l.blob) html = `<img src="${URL.createObjectURL(l.blob)}" alt="">`;
+          else if (!l.removed && !l.emoji && p?.imageId) html = `<img data-img="${esc(p.imageId)}" alt="">`;
+          else html = esc(l.emoji || p?.emoji || catEmoji(p?.category || l.category));
+          mediaEl.innerHTML = html;
+          hydrateImages(mediaEl);
+          rmPhoto.hidden = !(l.blob || (!l.removed && !l.emoji && p?.imageId));
+        };
+        l.renderMedia = renderMedia;
+        const editPhoto = async (f) => {
+          const blob = await openImageEditor(f);
+          if (blob) { l.blob = blob; l.emoji = null; l.removed = false; renderMedia(); }
+        };
+        fileIn.addEventListener('change', () => { const f = fileIn.files?.[0]; fileIn.value = ''; if (f) editPhoto(f); });
+        el.querySelector('[data-photo]').addEventListener('click', () => fileIn.click());
+        el.querySelector('[data-paste]').addEventListener('click', async () => {
+          try { await editPhoto(await imageFromClipboard()); } catch (e) { toast(e.message); }
+        });
+        el.querySelector('[data-icon]').addEventListener('click', async () => {
+          const e = await pickEmoji(l.emoji || current()?.emoji);
+          if (e) { l.emoji = e; l.blob = null; if (current()?.imageId) l.removed = true; renderMedia(); }
+        });
+        rmPhoto.addEventListener('click', () => { l.blob = null; if (current()?.imageId) l.removed = true; renderMedia(); });
         const cats = el.querySelector('[data-cats]');
         let sug = null;
 
@@ -226,7 +266,9 @@ export function openQuickPurchase(preselectId) {
         const closeSug = () => { sug?.remove(); sug = null; };
         const choose = (p) => {
           l.productId = p.id; l.unit = p.unit || 'pz';
+          if (!l.blob && !l.emoji) { l.removed = false; }
           nameIn.value = p.name;
+          renderMedia();
           const s = productStats(p);
           if (s.lastPrice != null) el.querySelector('[data-price]').value = s.lastPrice;
           el.querySelector('[data-unit]').value = l.unit;
@@ -237,7 +279,9 @@ export function openQuickPurchase(preselectId) {
         nameIn.addEventListener('input', () => {
           const q = normalize(nameIn.value);
           const exact = state.products.find((p) => normalize(p.name) === q);
+          const prevId = l.productId;
           l.productId = exact ? exact.id : null;
+          if (prevId !== l.productId) renderMedia();
           closeSug();
           if (q.length >= 1) {
             const matches = state.products.filter((p) => normalize(p.name).includes(q)).slice(0, 6);
@@ -263,8 +307,9 @@ export function openQuickPurchase(preselectId) {
         cats.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => {
           l.category = b.dataset.c;
           cats.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('active', x === b));
+          renderMedia();
         }));
-        refreshHint(); updateTotal();
+        refreshHint(); updateTotal(); renderMedia();
         if (!product) setTimeout(() => nameIn.focus(), 350);
       };
 
@@ -284,13 +329,18 @@ export function openQuickPurchase(preselectId) {
         const unit = l.el.querySelector('[data-unit]').value;
         const purchase = { id: uid(), date, qty, price, store };
         let p = l.productId ? find('products', l.productId) : state.products.find((x) => normalize(x.name) === normalize(name));
+        const newImage = l.blob ? await saveImage(l.blob) : null;
+        let oldImage = null;
         if (p) {
           p = { ...p, unit, stock: round2((Number(p.stock) || 0) + qty), purchases: [...(p.purchases || []), purchase] };
+          if (newImage || l.removed) { oldImage = p.imageId || null; p.imageId = newImage; }
+          if (l.emoji) p.emoji = l.emoji;
         } else {
-          p = { name, category: l.category, unit, stock: qty, minStock: 0, emoji: catEmoji(l.category), purchases: [purchase] };
+          p = { name, category: l.category, unit, stock: qty, minStock: 0, emoji: l.emoji || catEmoji(l.category), imageId: newImage, purchases: [purchase] };
           created++;
         }
         await save('products', p);
+        if (oldImage && oldImage !== p.imageId) await deleteImage(oldImage);
       }
       toast(`${valid.length} producto${valid.length > 1 ? 's' : ''} registrado${valid.length > 1 ? 's' : ''}${created ? ` (${created} nuevo${created > 1 ? 's' : ''})` : ''}`);
     }
