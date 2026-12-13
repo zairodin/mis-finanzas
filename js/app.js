@@ -9,11 +9,12 @@ import * as productos from './views/productos.js';
 import * as servicios from './views/servicios.js';
 import * as metas from './views/metas.js';
 import * as ajustes from './views/ajustes.js';
+import * as comparar from './views/comparar.js';
 import { enabled as syncEnabled, initSync, isLoggedIn, handleAuthRedirect, syncNow } from './sync.js';
 import { showAuth } from './views/login.js';
 
-const VIEWS = { resumen, meses, productos, servicios, metas, ajustes };
-const TAB_OF = { ajustes: 'resumen' };
+const VIEWS = { resumen, meses, productos, servicios, metas, ajustes, comparar };
+const TAB_OF = { ajustes: 'resumen', comparar: 'productos' };
 
 const $ = (id) => document.getElementById(id);
 const viewEl = $('view');

@@ -9,6 +9,7 @@ import {
   openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages, pickEmoji
 } from '../ui.js';
 import { lineChart } from '../charts.js';
+import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey } from '../prices.js';
 
 export const CATEGORIES = [
   ['despensa', 'Despensa', '🛒'],
@@ -20,8 +21,8 @@ export const CATEGORIES = [
   ['bebe', 'Bebé', '👶'],
   ['otros', 'Otros', '🏷️']
 ];
-const catName = (k) => CATEGORIES.find((c) => c[0] === k)?.[1] || 'Otros';
-const catEmoji = (k) => CATEGORIES.find((c) => c[0] === k)?.[2] || '🏷️';
+export const catName = (k) => CATEGORIES.find((c) => c[0] === k)?.[1] || 'Otros';
+export const catEmoji = (k) => CATEGORIES.find((c) => c[0] === k)?.[2] || '🏷️';
 const UNITS = ['pz', 'kg', 'g', 'L', 'ml', 'paq', 'caja', 'bulto', 'rollo'];
 
 let catFilter = 'todos';
@@ -49,7 +50,7 @@ function row(p) {
     </div>
   </div>`;
 }
-const fmtQty = (n) => { const v = Number(n) || 0; return Number.isInteger(v) ? v : v.toFixed(1); };
+export const fmtQty = (n) => { const v = Number(n) || 0; return Number.isInteger(v) ? v : v.toFixed(1); };
 
 function renderList() {
   const all = state.products;
@@ -80,7 +81,14 @@ function renderList() {
       </div>
     </div>
 
-    <div style="margin-top:16px" class="search">${ICONS.search}<input type="search" placeholder="Buscar producto" data-search value="${esc(searchText)}"></div>
+    <a class="card tap compare-link" href="#/comparar" style="margin-top:12px">
+      <div class="ic">⚖️</div>
+      <div class="grow"><div class="bold">Comparar precios</div><div class="sub">¿Dónde conviene comprar esta vez?</div></div>
+      ${(() => { const n = deals().length; return n ? `<span class="badge orange">🔥 ${n}</span>` : ''; })()}
+      <span class="chev">›</span>
+    </a>
+
+    <div style="margin-top:12px" class="search">${ICONS.search}<input type="search" placeholder="Buscar producto" data-search value="${esc(searchText)}"></div>
     <div class="chips" style="margin-bottom:12px">
       <button class="chip ${catFilter === 'todos' ? 'active' : ''}" data-cat="todos">Todos<span class="count">${all.length}</span></button>
       <button class="chip ${catFilter === 'comprar' ? 'active' : ''}" data-cat="comprar">🛍️ Por comprar<span class="count">${toBuy.length}</span></button>
@@ -93,6 +101,66 @@ function renderList() {
 }
 
 /* ===================== Detalle ===================== */
+function storeSection(p) {
+  const sp = storePrices(p);
+  const best = sp[0];
+  const unit = (price) => { const u = unitPrice(p, price); return u ? `<span class="faint"> · ${money(u.value)}/${u.base}</span>` : ''; };
+  const pres = presentations(p);
+  const seen = [...(p.seen || [])].sort((a, b) => (a.date < b.date ? 1 : -1));
+  return `
+    <div class="section-title">Precios por tienda ${fmtSize(p) ? `<span class="muted">· ${esc(fmtSize(p))}</span>` : ''}</div>
+    ${sp.length ? `<div class="list">${sp.map((s, i) => {
+      const diff = i && best.last ? ((s.last - best.last) / best.last) * 100 : 0;
+      return `<div class="list-item no-thumb">
+        <div class="grow"><div class="title" style="font-size:15px">${esc(s.store)} ${i === 0 && sp.length > 1 ? '<span class="badge green">Más barato</span>' : ''}</div>
+          <div class="sub">${s.lastKind === 'visto' ? '👀 Visto' : '🧾 Comprado'} ${relDays(s.lastDate)}${s.count > 1 ? ` · mín ${money(s.min)}` : ''}</div></div>
+        <div class="trail right"><div class="bold num">${money(s.last)}</div><div class="xs">${i ? `<span class="neg">+${diff.toFixed(0)}%</span>` : ''}${unit(s.last)}</div></div>
+      </div>`;
+    }).join('')}</div>` : '<p class="muted small">Registra compras con tienda o anota precios que veas para comparar.</p>'}
+    <button class="btn secondary block" style="margin-top:10px" data-seen>👀 Anotar precio visto</button>
+    ${pres.length ? `<div class="section-title">Otras presentaciones</div><div class="list">
+      ${[{ p, best: { best }, unit: best ? unitPrice(p, best.last) : null, me: true }, ...pres].filter((x) => x.unit).sort((a, b) => a.unit.value - b.unit.value).map((x, i) => `
+        <a class="list-item no-thumb ${x.me ? '' : 'tap'}" ${x.me ? '' : `href="#/productos/${x.p.id}"`}>
+          <div class="grow"><div class="title" style="font-size:15px">${esc(x.p.name)} ${x.me ? '<span class="badge">Este</span>' : ''} ${i === 0 ? '<span class="badge green">Rinde más</span>' : ''}</div>
+            <div class="sub">${esc(fmtSize(x.p))} · ${money(x.best.best.last)} en ${esc(x.best.best.store)}</div></div>
+          <div class="trail bold num">${money(x.unit.value)}/${x.unit.base}</div>
+        </a>`).join('')}</div>` : ''}
+    ${seen.length ? `<div class="section-title">Precios vistos <span class="muted">${seen.length}</span></div><div class="list">${seen.map((x) => `
+      <div class="list-item no-thumb tap" data-seenid="${x.id}">
+        <div class="grow"><div class="title" style="font-size:15px">${esc(x.store || 'Sin tienda')}</div><div class="sub">${fmtDate(x.date, true)}${x.note ? ' · ' + esc(x.note) : ''}</div></div>
+        <div class="trail bold num">${money(x.price)}</div>
+      </div>`).join('')}</div>` : ''}`;
+}
+
+/** Hoja para anotar un precio visto en una tienda (sin comprar). */
+export function openSeenPrice(product) {
+  const stores = [...new Map(state.products.flatMap((x) => [...(x.purchases || []), ...(x.seen || [])]).map((x) => (x.store || '').trim()).filter(Boolean).map((s) => [storeKey(s), s])).values()];
+  const prods = [...state.products].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  openSheet({
+    title: 'Precio visto',
+    body: `
+      <div class="form-group">
+        ${product ? field('Producto', `<span class="muted ellipsis" style="max-width:60%">${esc(product.name)}</span>`)
+          : field('Producto', `<select name="pid"><option value="">Elige…</option>${prods.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>`)}
+        ${field('Tienda', `<input name="store" list="seenStores" placeholder="Ej. Walmart" autocomplete="off"><datalist id="seenStores">${stores.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`)}
+        ${field('Precio', '<input name="price" inputmode="decimal" placeholder="$0.00">')}
+        ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
+      </div>
+      <div class="form-group"><div class="field stacked"><label>Nota (opcional)</label><input name="note" placeholder="Ej. oferta 2x1, precio con tarjeta…"></div></div>
+      <p class="faint xs center">No cambia tu inventario: solo sirve para comparar dónde conviene comprar.</p>`,
+    async onSave(sheet) {
+      const p = product ? find('products', product.id) : find('products', val(sheet, 'pid'));
+      if (!p) { toast('Elige el producto'); return false; }
+      const store = val(sheet, 'store');
+      const price = num(val(sheet, 'price'));
+      if (!store) { toast('Escribe la tienda'); return false; }
+      if (!(price > 0)) { toast('Escribe el precio'); return false; }
+      await save('products', { ...p, seen: [...(p.seen || []), { id: uid(), date: val(sheet, 'date') || todayISO(), price, store, note: val(sheet, 'note') }] });
+      toast('Precio anotado');
+    }
+  });
+}
+
 function renderDetail(id) {
   const p = find('products', id);
   if (!p) return { title: 'No encontrado', html: '<p class="muted">Este producto ya no existe.</p>', back: '#/productos' };
@@ -135,6 +203,8 @@ function renderDetail(id) {
       <div class="stat"><div class="label">Total gastado</div><div class="value sm num">${money(st.totalSpent)}</div></div>
       <div class="stat"><div class="label">Veces comprado</div><div class="value sm">${st.count}</div><div class="hint">${fmtQty(st.totalQty)} ${esc(p.unit || 'pz')} en total</div></div>
     </div>
+
+    ${storeSection(p)}
 
     <div class="section-title">Historial de precios</div>
     <div class="card">${lineChart(points)}</div>
@@ -359,7 +429,9 @@ export function openProductForm(existing) {
         ${field('Nombre', `<input name="name" placeholder="Ej. Leche entera 1L" value="${esc(p.name || '')}" autocomplete="off">`)}
         ${field('Categoría', `<select name="category">${CATEGORIES.map((c) => `<option value="${c[0]}" ${c[0] === p.category ? 'selected' : ''}>${c[2]} ${c[1]}</option>`).join('')}</select>`)}
         ${field('Unidad', `<select name="unit">${UNITS.map((u) => `<option ${u === p.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
+        ${field('Contenido', `<div class="row" style="gap:6px;justify-content:flex-end"><input name="size" inputmode="decimal" placeholder="Ej. 1.4" value="${p.size ?? ''}" style="width:70px;text-align:right"><select name="sizeUnit">${SIZE_UNITS.map((u) => `<option ${u === (p.sizeUnit || 'L') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)}
       </div>
+      <div class="form-hint">El contenido (1.4 L, 900 g, 80 pz…) permite comparar el precio por litro o kilo entre presentaciones.</div>
       <div class="form-group">
         ${field('En existencia', `<input name="stock" inputmode="decimal" value="${p.stock ?? 0}">`)}
         ${field('Mínimo deseado', `<input name="minStock" inputmode="decimal" value="${p.minStock ?? 0}">`)}
@@ -383,6 +455,7 @@ export function openProductForm(existing) {
         ...p, name, category, unit: val(sheet, 'unit'),
         stock: num(val(sheet, 'stock')), minStock: num(val(sheet, 'minStock')),
         notes: val(sheet, 'notes'), imageId,
+        size: num(val(sheet, 'size')) || null, sizeUnit: val(sheet, 'sizeUnit'),
         emoji: picker.emoji && picker.emoji !== '📷' ? picker.emoji : catEmoji(category)
       };
       if (!existing && num(val(sheet, 'price'))) {
@@ -406,6 +479,11 @@ export function render({ id }) {
         if (!p) return;
         root.querySelectorAll('[data-stepper] [data-step]').forEach((b) => b.addEventListener('click', () => step(id, Number(b.dataset.step))));
         root.querySelector('[data-buy]').addEventListener('click', () => openQuickPurchase(id));
+        root.querySelector('[data-seen]')?.addEventListener('click', () => openSeenPrice(p));
+        root.querySelectorAll('[data-seenid]').forEach((el) => el.addEventListener('click', async () => {
+          const r = await actionSheet('Precio visto', [{ label: 'Eliminar este precio', value: 'del', destructive: true }]);
+          if (r === 'del') { await save('products', { ...p, seen: (p.seen || []).filter((y) => y.id !== el.dataset.seenid) }); toast('Precio eliminado'); }
+        }));
         root.querySelector('[data-edit]').addEventListener('click', () => openProductForm(p));
         root.querySelector('[data-del]').addEventListener('click', async () => {
           if (await confirmSheet({ title: `¿Eliminar "${p.name}"?`, message: 'Se borrará el producto y su historial de compras.' })) {
