@@ -1,5 +1,6 @@
 // Compras a meses (MSI y con interés) en tarjetas de crédito.
 import { state, save, remove, find, deleteImage } from '../store.js';
+import { cardArt, cardDesign, detectDesign, CARD_DESIGNS } from '../cards.js';
 import {
   money, esc, fmtDate, relDays, todayISO, uid, num, round2, daysFromToday, currentMonthKey, sum, pct
 } from '../utils.js';
@@ -104,7 +105,7 @@ function renderList() {
     <div class="list">${state.cards.map((c) => {
       const items = active.filter((i) => i.cardId === c.id);
       return `<div class="list-item">
-        <div class="thumb" style="background:${c.color};color:#fff;font-size:18px">💳</div>
+        <div class="thumb card-thumb">${cardArt(c)}</div>
         <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${items.length} activa${items.length === 1 ? '' : 's'}${c.payDay ? ` · paga el día ${c.payDay}` : ''}</div></div>
         <div class="trail"><div class="bold num">${money(sum(items, (i) => i.monthly))}</div><div class="xs muted">al mes</div></div>
       </div>`;
@@ -338,27 +339,75 @@ export function openCardForm(existing, onSaved) {
   openSheet({
     title: existing ? 'Editar tarjeta' : 'Nueva tarjeta',
     body: `
+      <div class="card-preview" data-preview style="padding:6px 0 16px">${cardArt(c, 'lg')}</div>
       <div class="form-group">
-        ${field('Nombre', `<input name="name" placeholder="Ej. BBVA Azul" value="${esc(c.name || '')}" autocomplete="off">`)}
+        ${field('Nombre', `<input name="name" placeholder="Ej. BBVA Azul, Nu, LikeU…" value="${esc(c.name || '')}" autocomplete="off">`)}
+        ${field('Diseño', '<button type="button" class="link-btn" data-design></button>')}
         ${field('Día de corte', `<input name="cutDay" inputmode="numeric" placeholder="Opcional" value="${c.cutDay || ''}">`)}
         ${field('Día límite de pago', `<input name="payDay" inputmode="numeric" placeholder="Opcional" value="${c.payDay || ''}">`)}
       </div>
-      <div class="form-label">Color</div>
-      <div class="form-group"><div class="field"><div class="chips" data-colors>${CARD_COLORS.map((col) => `<button type="button" data-col="${col}" style="width:34px;height:34px;border-radius:50%;flex:none;background:${col};outline:${col === c.color ? '3px solid var(--blue)' : 'none'};outline-offset:2px"></button>`).join('')}</div></div></div>`,
+      <div data-colorbox>
+        <div class="form-label">Color</div>
+        <div class="form-group"><div class="field"><div class="chips" data-colors>${CARD_COLORS.map((col) => `<button type="button" data-col="${col}" style="width:34px;height:34px;border-radius:50%;flex:none;background:${col};outline:${col === c.color ? '3px solid var(--blue)' : 'none'};outline-offset:2px"></button>`).join('')}</div></div></div>
+      </div>
+      <p class="form-hint">Escribe el nombre de tu tarjeta y la app pone su diseño. Si no la reconoce, elige uno en <b>Diseño</b> o usa un color.</p>`,
     onMount(sheet) {
+      const nameIn = sheet.querySelector('[name=name]');
+      const paint = () => {
+        const now = { ...c, name: nameIn.value.trim() };
+        sheet.querySelector('[data-preview]').innerHTML = cardArt(now, 'lg');
+        const d = cardDesign(now);
+        sheet.querySelector('[data-design]').textContent = c.design === 'color' ? 'Color propio' : d ? `${c.design ? '' : 'Automático · '}${d.name}` : 'Elegir';
+        sheet.querySelector('[data-colorbox]').hidden = !!d;
+      };
+      nameIn.addEventListener('input', paint);
+      sheet.querySelector('[data-design]').addEventListener('click', async () => {
+        const r = await pickCardDesign({ ...c, name: nameIn.value.trim() });
+        if (r === undefined) return;
+        c.design = r; // null = automático, 'color' = color propio, o id del diseño
+        paint();
+      });
       sheet.querySelectorAll('[data-col]').forEach((b) => b.addEventListener('click', () => {
         c.color = b.dataset.col;
         sheet.querySelectorAll('[data-col]').forEach((x) => { x.style.outline = x === b ? '3px solid var(--blue)' : 'none'; });
+        paint();
       }));
+      paint();
     },
     async onSave(sheet) {
       const name = val(sheet, 'name');
       if (!name) { toast('Escribe el nombre de la tarjeta'); return false; }
       const day = (v) => { const n = Math.round(num(v)); return n >= 1 && n <= 31 ? n : null; };
+      const d = cardDesign({ ...c, name });
+      if (d) { // color de etiquetas = el del diseño (uno que no sea demasiado claro para leerse)
+        const lum = (h) => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+        const hexes = d.bg.match(/#[0-9a-f]{6}/gi) || [];
+        c.color = hexes.find((h, k) => k > 0 && lum(h) > 0.12 && lum(h) < 0.6) || hexes.find((h) => lum(h) < 0.6) || c.color;
+      }
       const saved = await save('cards', { ...c, name, cutDay: day(val(sheet, 'cutDay')), payDay: day(val(sheet, 'payDay')) });
       toast('Tarjeta guardada');
       onSaved?.(saved);
     }
+  });
+}
+
+/** Hoja con todos los diseños. Resuelve null (automático), 'color', un id, o undefined si se cancela. */
+function pickCardDesign(c) {
+  return new Promise((resolve) => {
+    const cur = c.design || null;
+    const auto = detectDesign(c.name || '');
+    const { sheet, close } = openSheet({
+      title: 'Diseño de la tarjeta',
+      cancelLabel: 'Cerrar',
+      body: `<div class="design-grid">
+        <button type="button" data-d="" class="${!cur ? 'sel' : ''}">${cardArt({ ...c, design: null }, 'md')}Automático${auto ? `<br><span class="faint">${esc(auto.name)}</span>` : ''}</button>
+        <button type="button" data-d="color" class="${cur === 'color' ? 'sel' : ''}">${cardArt({ ...c, design: 'color' }, 'md')}Color propio</button>
+        ${CARD_DESIGNS.map((d) => `<button type="button" data-d="${d.id}" class="${cur === d.id ? 'sel' : ''}">${cardArt({ name: d.name, design: d.id }, 'md')}${esc(d.name)}</button>`).join('')}
+      </div>`
+    });
+    let done = false;
+    sheet.querySelectorAll('[data-d]').forEach((b) => { b.onclick = () => { done = true; close(); resolve(b.dataset.d || null); }; });
+    new MutationObserver((_, obs) => { if (!sheet.isConnected) { obs.disconnect(); if (!done) resolve(undefined); } }).observe(document.getElementById('sheetRoot'), { childList: true });
   });
 }
 

@@ -550,3 +550,58 @@ a.list-item { text-decoration: none; color: inherit; }
 .list-item.cand .ext-img { width: 56px; height: 56px; }
 .list-item.cand.sel { background: var(--accent-soft); }
 .alert.tap { cursor: pointer; }
+
+/* ---------- Chips desplazables ---------- */
+.chips { scroll-behavior: smooth; -webkit-overflow-scrolling: touch; }
+.chips.dragging { scroll-behavior: auto; cursor: grabbing; user-select: none; }
+.chips.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
+.chips.more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px); mask-image: linear-gradient(90deg, transparent, #000 36px); }
+.chips.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(90deg, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .chips { cursor: grab; scrollbar-width: thin; scrollbar-color: var(--fill-strong) transparent; padding-bottom: 8px; }
+  .chips::-webkit-scrollbar { display: block; height: 6px; }
+  .chips::-webkit-scrollbar-thumb { background: var(--fill-strong); border-radius: 99px; }
+}
+.emoji-pick { font-size: 24px; width: 44px; height: 36px; border-radius: 10px; background: var(--fill); margin-left: auto; }
+.chip.add { color: var(--blue); }
+.catrow.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent); }
+.catrow.dragging { cursor: grabbing; user-select: none; }
+.ticket-line .catrow button.add { color: var(--blue); }
+@media (hover: hover) and (pointer: fine) {
+  .ticket-line .catrow { cursor: grab; scrollbar-width: thin; scrollbar-color: var(--fill-strong) transparent; padding-bottom: 6px; }
+}
+
+/* ---------- Tarjetas dibujadas ---------- */
+.ccard { position: relative; flex: none; aspect-ratio: 1.586; border-radius: 6px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.25), inset 0 0 0 0.5px rgba(255,255,255,.18); font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; }
+.ccard::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,.22) 0%, rgba(255,255,255,0) 38%); pointer-events: none; }
+.ccard.mini { width: 52px; border-radius: 5px; }
+.ccard.md { width: 150px; border-radius: 9px; }
+.ccard.lg { width: min(300px, 100%); border-radius: 14px; box-shadow: 0 10px 28px rgba(0,0,0,.35); margin: 0 auto; }
+.cc-brand { position: absolute; left: 8%; top: 9%; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; max-width: 84%; overflow: hidden; text-overflow: ellipsis; }
+.ccard.mini .cc-brand { font-size: 7.5px; }
+.ccard.md .cc-brand { font-size: 15px; }
+.ccard.lg .cc-brand { font-size: 26px; }
+.cc-chip { position: absolute; left: 8%; top: 42%; width: 15%; aspect-ratio: 1.3; border-radius: 18%; background: linear-gradient(135deg, #e9d08a, #b8924a); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,.25); }
+.cc-name { position: absolute; left: 8%; bottom: 9%; font-size: 11px; font-weight: 600; opacity: .9; max-width: 62%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccard.lg .cc-name { font-size: 14px; }
+.cc-visa { position: absolute; right: 7%; bottom: 8%; font-style: italic; font-weight: 900; letter-spacing: -.03em; }
+.ccard.mini .cc-visa { font-size: 7px; }
+.ccard.md .cc-visa { font-size: 15px; }
+.ccard.lg .cc-visa { font-size: 26px; }
+.cc-amex { position: absolute; right: 7%; bottom: 8%; font-weight: 900; padding: 0 .35em; border: 1px solid currentColor; border-radius: 3px; }
+.ccard.mini .cc-amex { font-size: 5px; border-width: .5px; }
+.ccard.md .cc-amex { font-size: 10px; }
+.ccard.lg .cc-amex { font-size: 15px; }
+.cc-mc { position: absolute; right: 7%; bottom: 8%; display: flex; height: 22%; aspect-ratio: 1.6; }
+.cc-mc i { display: block; height: 100%; aspect-ratio: 1; border-radius: 50%; }
+.cc-mc i:first-child { background: #eb001b; }
+.cc-mc i:last-child { background: #f79e1b; margin-left: -38%; opacity: .9; }
+.ccard.mini .cc-chip { display: none; }
+.thumb.card-thumb { background: transparent; width: 52px; overflow: visible; }
+.design-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.design-grid button { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-2); padding: 4px; border-radius: 10px; }
+.design-grid button.sel { background: var(--accent-soft); color: var(--accent); }
+.design-grid .ccard.md { width: 100%; }
+.ccard.md .cc-name { display: none; }
+.ccard.mini .cc-mc { height: 30%; }
+.field .link-btn { margin-left: auto; }

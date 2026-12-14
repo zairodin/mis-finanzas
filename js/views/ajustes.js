@@ -6,8 +6,9 @@ import { toast, confirmSheet, segmented, bindSegmented, CHEV, ICONS, openSheet, 
 import { enabled as syncEnabled, currentUser, status as syncStatus, syncNow, signOut, pendingCount, updatePassword } from '../sync.js';
 import { relDays } from '../utils.js';
 import { openCardForm } from './meses.js';
+import { cardArt } from '../cards.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
@@ -116,7 +117,7 @@ function render() {
     <div class="section-title">Tarjetas de crédito <button class="link-btn" data-addcard>Agregar</button></div>
     ${state.cards.length ? `<div class="list">${state.cards.map((c) => `
       <div class="list-item tap" data-card="${c.id}">
-        <div class="thumb" style="background:${c.color};color:#fff;font-size:18px">💳</div>
+        <div class="thumb card-thumb">${cardArt(c)}</div>
         <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${[c.cutDay ? `Corte día ${c.cutDay}` : '', c.payDay ? `Pago día ${c.payDay}` : '', `${usedBy(c.id)} compra${usedBy(c.id) === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div></div>
         <button class="icon-btn" data-delcard="${c.id}" aria-label="Eliminar" style="color:var(--red)">${ICONS.trash}</button>
       </div>`).join('')}</div>` : '<p class="muted small" style="margin:0 4px">Agrega tus tarjetas para organizar tus compras a meses.</p>'}

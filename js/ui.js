@@ -13,6 +13,49 @@ export function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
+/* ---------- Filas de chips desplazables (dedo, rueda del mouse o arrastrando) ---------- */
+(function scrollableChips() {
+  const canScroll = (el) => el && el.scrollWidth > el.clientWidth + 2;
+  // Rueda vertical del mouse → desplazamiento horizontal.
+  document.addEventListener('wheel', (e) => {
+    const el = e.target.closest?.('.chips, .catrow');
+    if (!canScroll(el) || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const max = el.scrollWidth - el.clientWidth;
+    if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max)) return;
+    el.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  // Arrastrar con el mouse (en el iPhone ya se desliza con el dedo).
+  let drag = null;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const el = e.target.closest?.('.chips, .catrow');
+    if (canScroll(el)) drag = { el, x: e.clientX, left: el.scrollLeft, moved: false };
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 5) { drag.moved = true; drag.el.classList.add('dragging'); }
+    if (drag.moved) drag.el.scrollLeft = drag.left - dx;
+  });
+  document.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    d.el.classList.remove('dragging');
+    // Si se arrastró, el clic que sigue no debe elegir un chip.
+    if (d.moved) d.el.addEventListener('click', (ev) => { ev.stopPropagation(); ev.preventDefault(); }, { capture: true, once: true });
+  });
+  // Sombra en el borde cuando hay más chips escondidos.
+  const mark = () => document.querySelectorAll('.chips, .catrow').forEach((el) => {
+    const max = el.scrollWidth - el.clientWidth;
+    el.classList.toggle('more-right', max > 2 && el.scrollLeft < max - 2);
+    el.classList.toggle('more-left', el.scrollLeft > 2);
+  });
+  document.addEventListener('scroll', (e) => { if ((e.target.classList?.contains('chips') || e.target.classList?.contains('catrow'))) mark(); }, true);
+  new MutationObserver(() => requestAnimationFrame(mark)).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('resize', mark);
+})();
+
 export function haptic() { try { navigator.vibrate?.(8); } catch { /* iOS no vibra desde web */ } }
 
 /* ---------- Hoja inferior (bottom sheet) ---------- */

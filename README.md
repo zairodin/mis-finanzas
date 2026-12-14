@@ -101,6 +101,7 @@ supabase/schema.sql   Tablas y reglas de seguridad de la base de datos
 supabase/robot.sql    Colección de precios en línea y funciones del robot
 js/prices.js          Comparador: precios por tienda, canasta, ofertas
 robot/                Robot de precios (Node.js, sin dependencias) y tarea de Windows
+js/cards.js           Diseños de tarjetas (se reconocen por el nombre)
 js/calc.js            Cálculos: mensualidades, frecuencias, presupuesto, salud financiera
 js/ui.js, charts.js   Componentes y gráficas
 js/views/*.js         Cada sección de la app

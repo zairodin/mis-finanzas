@@ -1,5 +1,5 @@
 // Inventario de productos: despensa, higiene, limpieza, insumos…
-import { state, save, remove, find, deleteImage, saveImage } from '../store.js';
+import { state, save, remove, find, deleteImage, saveImage, saveSettings, subscribe } from '../store.js';
 import { openImageEditor, imageFromClipboard } from '../imageeditor.js';
 import {
   money, esc, fmtDate, relDays, todayISO, uid, num, round2, currentMonthKey, freqLabel, normalize, monthShort, parseISO, daysFromToday
@@ -11,7 +11,7 @@ import {
 import { lineChart } from '../charts.js';
 import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey, offersOf } from '../prices.js';
 
-export const CATEGORIES = [
+const BASE_CATEGORIES = [
   ['despensa', 'Despensa', '🛒'],
   ['higiene', 'Higiene personal', '🧴'],
   ['limpieza', 'Limpieza', '🧽'],
@@ -21,8 +21,79 @@ export const CATEGORIES = [
   ['bebe', 'Bebé', '👶'],
   ['otros', 'Otros', '🏷️']
 ];
-export const catName = (k) => CATEGORIES.find((c) => c[0] === k)?.[1] || 'Otros';
+/** Categorías de la app + las que crea el usuario (state.settings.customCats, se sincronizan). "Otros" siempre al final. */
+export const CATEGORIES = [...BASE_CATEGORIES];
+export function refreshCategories() {
+  const custom = (state.settings.customCats || []).filter((c) => c?.id && c.name).map((c) => [c.id, c.name, c.emoji || '🏷️', true]);
+  CATEGORIES.splice(0, CATEGORIES.length, ...BASE_CATEGORIES.slice(0, -1), ...custom, BASE_CATEGORIES[BASE_CATEGORIES.length - 1]);
+}
+subscribe(refreshCategories);
+export const catName = (k) => { refreshCategories(); return CATEGORIES.find((c) => c[0] === k)?.[1] || 'Otros'; };
+const catOptions = (cur) => { refreshCategories(); return `${CATEGORIES.map((c) => `<option value="${c[0]}" ${c[0] === cur ? 'selected' : ''}>${c[2]} ${esc(c[1])}</option>`).join('')}<option value="__new">＋ Nueva categoría…</option>`; };
 export const catEmoji = (k) => CATEGORIES.find((c) => c[0] === k)?.[2] || '🏷️';
+const isCustom = (k) => (state.settings.customCats || []).some((c) => c.id === k);
+
+/** Hoja para crear categorías propias y borrar las que ya no uses. Devuelve el id creado (o null). */
+export function openCategories() {
+  return new Promise((resolve) => {
+    let emoji = '🏷️';
+    let created = null;
+    const listHTML = () => {
+      const custom = state.settings.customCats || [];
+      return custom.length ? `<div class="form-label">Tus categorías</div><div class="list">${custom.map((c) => {
+        const n = state.products.filter((p) => p.category === c.id).length;
+        return `<div class="list-item"><div class="thumb">${esc(c.emoji || '🏷️')}</div>
+          <div class="grow"><div class="title" style="font-size:15px">${esc(c.name)}</div><div class="sub">${n} producto${n === 1 ? '' : 's'}</div></div>
+          <button type="button" class="icon-btn" data-delcat="${c.id}" aria-label="Borrar" style="color:var(--red)">${ICONS.trash}</button></div>`;
+      }).join('')}</div>` : '';
+    };
+    const { sheet, close } = openSheet({
+      title: 'Categorías',
+      saveLabel: 'Agregar',
+      body: `
+        <div class="form-label">Nueva categoría</div>
+        <div class="form-group">
+          ${field('Ícono', '<button type="button" class="emoji-pick" data-emoji>🏷️</button>')}
+          ${field('Nombre', '<input name="catname" placeholder="Ej. Papelería" autocomplete="off" maxlength="24">')}
+        </div>
+        <div data-custom>${listHTML()}</div>
+        <p class="faint xs center" style="margin-top:10px">Se guardan en tu cuenta y aparecen en todos tus dispositivos.</p>`,
+      onMount(sh) {
+        sh.querySelector('[data-emoji]').onclick = async () => {
+          const e = await pickEmoji(emoji);
+          if (e) { emoji = e; sh.querySelector('[data-emoji]').textContent = e; }
+        };
+        const bindDel = () => sh.querySelectorAll('[data-delcat]').forEach((b) => { b.onclick = async () => {
+          const c = (state.settings.customCats || []).find((x) => x.id === b.dataset.delcat);
+          const prods = state.products.filter((p) => p.category === c.id);
+          if (!await confirmSheet({ title: `¿Borrar "${c.name}"?`, message: prods.length ? `${prods.length} producto${prods.length === 1 ? '' : 's'} pasará${prods.length === 1 ? '' : 'n'} a "Otros".` : 'No tiene productos.', confirm: 'Borrar' })) return;
+          for (const p of prods) await save('products', { ...p, category: 'otros' });
+          await saveSettings({ customCats: (state.settings.customCats || []).filter((x) => x.id !== c.id) });
+          if (catFilter === c.id) catFilter = 'todos';
+          refreshCategories();
+          sh.querySelector('[data-custom]').innerHTML = listHTML();
+          bindDel();
+          toast('Categoría borrada');
+        }; });
+        bindDel();
+      },
+      async onSave(sh) {
+        const name = val(sh, 'catname').trim();
+        if (!name) { toast('Escribe el nombre'); return false; }
+        const all = CATEGORIES.map((c) => normalize(c[1]));
+        if (all.includes(normalize(name))) { toast('Ya existe una categoría con ese nombre'); return false; }
+        const id = 'c_' + uid();
+        await saveSettings({ customCats: [...(state.settings.customCats || []), { id, name, emoji }] });
+        refreshCategories();
+        created = id;
+        toast(`Categoría "${name}" creada`);
+      }
+    });
+    // Resolver al cerrar la hoja (con o sin categoría nueva).
+    new MutationObserver((_, obs) => { if (!sheet.isConnected) { obs.disconnect(); resolve(created); } }).observe(document.getElementById('sheetRoot'), { childList: true });
+    void close;
+  });
+}
 const UNITS = ['pz', 'kg', 'g', 'L', 'ml', 'paq', 'caja', 'bulto', 'rollo'];
 
 let catFilter = 'todos';
@@ -69,7 +140,8 @@ function renderList() {
   else if (catFilter !== 'todos') list = all.filter((p) => p.category === catFilter);
   list = [...list].sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
-  const usedCats = CATEGORIES.filter((c) => all.some((p) => p.category === c[0]));
+  refreshCategories();
+  const usedCats = CATEGORIES.filter((c) => c[3] || all.some((p) => p.category === c[0]));
 
   return `
     <div class="hero">
@@ -92,10 +164,11 @@ function renderList() {
     <div class="chips" style="margin-bottom:12px">
       <button class="chip ${catFilter === 'todos' ? 'active' : ''}" data-cat="todos">Todos<span class="count">${all.length}</span></button>
       <button class="chip ${catFilter === 'comprar' ? 'active' : ''}" data-cat="comprar">🛍️ Por comprar<span class="count">${toBuy.length}</span></button>
-      ${usedCats.map((c) => `<button class="chip ${catFilter === c[0] ? 'active' : ''}" data-cat="${c[0]}">${c[2]} ${c[1]}</button>`).join('')}
+      ${usedCats.map((c) => `<button class="chip ${catFilter === c[0] ? 'active' : ''}" data-cat="${c[0]}">${c[2]} ${esc(c[1])}</button>`).join('')}
+      <button class="chip add" data-newcat>＋ Categoría</button>
     </div>
 
-    ${list.length ? `<div class="list" data-list>${list.map(row).join('')}</div>` : '<p class="muted center" style="padding:24px">Nada por aquí.</p>'}
+    ${list.length ? `<div class="list" data-list>${list.map(row).join('')}</div>` : `<p class="muted center" style="padding:24px">${isCustom(catFilter) ? 'Aún no hay productos en esta categoría.<br><span class="small">Elígela al registrar una compra o en Editar producto.</span>' : 'Nada por aquí.'}</p>`}
     <p class="faint xs center" style="margin-top:10px">Usa − cuando consumas un producto para llevar tu existencia al día.</p>
   `;
 }
@@ -383,7 +456,7 @@ export function openQuickPurchase(preselectId) {
             <div><label>Unidad</label><select data-unit>${UNITS.map((u) => `<option ${u === l.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
           </div>
           <div class="hintline" data-hint></div>
-          <div class="catrow" data-cats hidden>${CATEGORIES.map((c) => `<button type="button" data-c="${c[0]}" class="${c[0] === l.category ? 'active' : ''}">${c[2]} ${c[1]}</button>`).join('')}</div>`;
+          <div class="catrow" data-cats hidden>${CATEGORIES.map((c) => `<button type="button" data-c="${c[0]}" class="${c[0] === l.category ? 'active' : ''}">${c[2]} ${esc(c[1])}</button>`).join('')}<button type="button" class="add" data-addcat>＋ Nueva</button></div>`;
         l.el = el;
         lines.push(l);
         box.append(el);
@@ -476,11 +549,24 @@ export function openQuickPurchase(preselectId) {
         });
         el.querySelectorAll('[data-qty],[data-price]').forEach((x) => x.addEventListener('input', updateTotal));
         el.querySelector('[data-unit]').addEventListener('change', (e) => { l.unit = e.target.value; });
-        cats.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => {
+        const bindCats = () => cats.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => {
           l.category = b.dataset.c;
           cats.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('active', x === b));
           renderMedia();
         }));
+        bindCats();
+        cats.querySelector('[data-addcat]').addEventListener('click', async () => {
+          const id = await openCategories();
+          if (!id) return;
+          l.category = id;
+          const c = CATEGORIES.find((x) => x[0] === id);
+          const nb = document.createElement('button');
+          nb.type = 'button'; nb.dataset.c = id; nb.textContent = `${c[2]} ${c[1]}`;
+          cats.querySelector('[data-addcat]').before(nb);
+          cats.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('active', x === nb));
+          nb.addEventListener('click', () => { l.category = id; cats.querySelectorAll('[data-c]').forEach((x) => x.classList.toggle('active', x === nb)); renderMedia(); });
+          renderMedia();
+        });
         refreshHint(); updateTotal(); renderMedia();
         if (!product) setTimeout(() => nameIn.focus(), 350);
       };
@@ -529,7 +615,7 @@ export function openProductForm(existing) {
       ${photoPickerHTML(p, catEmoji(p.category))}
       <div class="form-group">
         ${field('Nombre', `<input name="name" placeholder="Ej. Leche entera 1L" value="${esc(p.name || '')}" autocomplete="off">`)}
-        ${field('Categoría', `<select name="category">${CATEGORIES.map((c) => `<option value="${c[0]}" ${c[0] === p.category ? 'selected' : ''}>${c[2]} ${c[1]}</option>`).join('')}</select>`)}
+        ${field('Categoría', `<select name="category">${catOptions(p.category)}</select>`)}
         ${field('Unidad', `<select name="unit">${UNITS.map((u) => `<option ${u === p.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
         ${field('Contenido', `<div class="row" style="gap:6px;justify-content:flex-end"><input name="size" inputmode="decimal" placeholder="Ej. 1.4" value="${p.size ?? ''}" style="width:70px;text-align:right"><select name="sizeUnit">${SIZE_UNITS.map((u) => `<option ${u === (p.sizeUnit || 'L') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)}
       </div>
@@ -550,7 +636,17 @@ export function openProductForm(existing) {
         ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
       </div>` : ''}
       <div class="form-group"><div class="field stacked"><label>Notas</label><textarea name="notes" rows="2" placeholder="Marca, presentación, dónde conviene comprarlo…">${esc(p.notes || '')}</textarea></div></div>`,
-    onMount(sheet) { sheet._picker = bindPhotoPicker(sheet, p); },
+    onMount(sheet) {
+      sheet._picker = bindPhotoPicker(sheet, p);
+      const sel = sheet.querySelector('[name=category]');
+      let prev = sel.value;
+      sel.addEventListener('change', async () => {
+        if (sel.value !== '__new') { prev = sel.value; return; }
+        const id = await openCategories();
+        sel.innerHTML = catOptions(id || prev);
+        prev = sel.value;
+      });
+    },
     async onSave(sheet) {
       const name = val(sheet, 'name');
       if (!name) { toast('Escribe el nombre del producto'); return false; }
@@ -629,6 +725,9 @@ export function render({ id }) {
         step(b.closest('[data-stepper]').dataset.stepper, Number(b.dataset.step));
       }));
       root.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => { catFilter = b.dataset.cat; window.dispatchEvent(new Event('rerender')); }));
+      const activeChip = root.querySelector('.chips .chip.active');
+      if (activeChip && catFilter !== 'todos') { const row = activeChip.parentElement; row.style.scrollBehavior = 'auto'; row.scrollLeft = activeChip.offsetLeft - row.clientWidth / 2 + activeChip.offsetWidth / 2; row.style.scrollBehavior = ''; }
+      root.querySelector('[data-newcat]')?.addEventListener('click', async () => { const id = await openCategories(); if (id) catFilter = id; window.dispatchEvent(new Event('rerender')); });
       const search = root.querySelector('[data-search]');
       const applySearch = () => {
         searchText = search.value;
