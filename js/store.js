@@ -14,6 +14,7 @@ export const state = {
   cards: [], installments: [], products: [], services: [], goals: [],
   settings: { ...DEFAULT_SETTINGS },
   plan: structuredClone(DEFAULT_PLAN),
+  offers: {},   // precios que encuentra el robot en tiendas en línea: id → datos (solo lectura)
   ready: false
 };
 
@@ -43,6 +44,7 @@ export async function load() {
   state.settings = { ...DEFAULT_SETTINGS, ...(kvMap.settings || {}) };
   state.plan = { ...structuredClone(DEFAULT_PLAN), ...(kvMap.plan || {}) };
   state.plan.budgets = { ...DEFAULT_PLAN.budgets, ...(state.plan.budgets || {}) };
+  state.offers = kvMap.offers || {};
   state.ready = true;
   // Pide al navegador que no borre los datos (iOS lo respeta en apps instaladas).
   try { await navigator.storage?.persist?.(); } catch { /* sin soporte */ }
@@ -145,6 +147,8 @@ export async function wipe(doEmit = true, cloud = false) {
   COLLECTIONS.forEach((c) => { state[c] = []; });
   state.settings = { ...DEFAULT_SETTINGS };
   state.plan = structuredClone(DEFAULT_PLAN);
+  state.offers = {};
+  localStorage.removeItem('mf-offers-v1');
   if (doEmit) emit();
 }
 
@@ -210,6 +214,11 @@ export async function loadDemo() {
 
 /* ---------- Aplicar cambios que llegan de la nube (sin volver a marcarlos) ---------- */
 export async function applyRemote(coll, id, data) {
+  if (coll === 'offers') {
+    if (data) state.offers[id] = data; else delete state.offers[id];
+    offersDirty = true;
+    return;
+  }
   if (coll === 'kv') {
     if (!data) return;
     if (id === 'settings') {
@@ -233,6 +242,13 @@ export async function applyRemote(coll, id, data) {
     if (i >= 0) list[i] = data; else list.push(data);
     await db.put(coll, data);
   }
+}
+/** Guarda de una vez los precios en línea recibidos (se llama al terminar de sincronizar). */
+let offersDirty = false;
+export async function flushOffers() {
+  if (!offersDirty) return;
+  offersDirty = false;
+  await db.put('kv', { key: 'offers', value: state.offers });
 }
 export const getImageBlob = async (id) => (await db.get('images', id))?.blob || null;
 export const hasLocalData = () => COLLECTIONS.some((c) => state[c].length) || state.plan.income.some((x) => x.amount);

@@ -1,21 +1,42 @@
 // Comparador de precios: precios por tienda, precio por litro/kilo, canasta y buenos precios.
-// Fuentes: compras registradas (p.purchases) y "precios vistos" (p.seen) que el usuario anota sin comprar.
+// Fuentes: compras registradas (p.purchases), "precios vistos" (p.seen) que el usuario anota sin comprar
+// y precios en línea que encuentra el robot (state.offers, ver robot/robot.mjs).
 import { state } from './store.js';
-import { normalize, sum, diffDays, todayISO } from './utils.js';
+import { normalize, sum, diffDays, todayISO, toISO } from './utils.js';
 
 export const MAX_AGE = 180;      // días: precios más viejos no cuentan para comparar
 export const DEAL_DROP = 0.10;   // 10% por debajo del promedio = buen precio
 export const DEAL_DAYS = 21;     // buenos precios de las últimas 3 semanas
 export const TRIP_COST = 15;     // cada tienda extra "cuesta" $15 (tiempo y traslado) al decidir dónde ir
+export const ONLINE_MAX_AGE = 7; // días: un precio en línea más viejo ya no se usa
+export const ONLINE_DEAL = 0.15; // en línea: 15% o más por debajo de su precio normal = oferta
 
 export const storeKey = (s) => normalize(s || '').replace(/\s+/g, ' ').trim();
 const age = (date) => diffDays(date, todayISO());
+
+/* ---------- Precios en línea (robot) ---------- */
+const localDay = (iso) => (iso ? toISO(new Date(iso)) : '');
+/** Fecha del último precio confirmado de una fila del robot. */
+const offerDate = (o) => o.history?.length ? o.history[o.history.length - 1][0] : localDay(o.checkedAt);
+/** Todas las filas del robot para el producto (incluye las que esperan confirmación). */
+export const offersOf = (p) => Object.values(state.offers || {}).filter((o) => o && o.productId === p.id);
+/** Precios en línea vigentes del producto: mismo producto o similar, de los últimos días. */
+export function onlinePrices(p) {
+  if (p.watch === false) return [];
+  return offersOf(p).filter((o) => o.item?.price > 0 && ['auto', 'manual', 'similar'].includes(o.match) && age(offerDate(o)) <= ONLINE_MAX_AGE);
+}
+const onlineEntry = (o) => ({
+  id: 'on:' + o.store, date: offerDate(o), store: o.storeName,
+  price: o.match === 'similar' ? (o.equivPrice || o.item.price) : o.item.price,
+  kind: o.match === 'similar' ? 'similar' : 'linea', url: o.item.url, title: o.item.title, listPrice: o.item.listPrice || 0
+});
 
 /** Todos los precios conocidos del producto, del más viejo al más nuevo. */
 export function priceEntries(p) {
   const out = [];
   for (const x of p.purchases || []) if (Number(x.price) > 0) out.push({ id: x.id, date: x.date, price: Number(x.price), store: (x.store || '').trim(), kind: 'compra' });
   for (const x of p.seen || []) if (Number(x.price) > 0) out.push({ id: x.id, date: x.date, price: Number(x.price), store: (x.store || '').trim(), kind: 'visto', note: x.note || '' });
+  for (const o of onlinePrices(p)) out.push(onlineEntry(o));
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
@@ -48,7 +69,7 @@ export function storePrices(p, names = storeNames()) {
   return [...map.values()].map((s) => {
     const last = s.entries[s.entries.length - 1];
     const prices = s.entries.map((e) => e.price);
-    return { key: s.key, store: s.store, last: last.price, lastDate: last.date, lastKind: last.kind, min: Math.min(...prices), avg: sum(prices) / prices.length, count: prices.length };
+    return { key: s.key, store: s.store, last: last.price, lastDate: last.date, lastKind: last.kind, lastEntry: last, min: Math.min(...prices), avg: sum(prices) / prices.length, count: prices.length };
   }).sort((a, b) => a.last - b.last);
 }
 
@@ -96,7 +117,8 @@ export function presentations(p) {
 export function deals() {
   const out = [];
   for (const p of state.products) {
-    const es = priceEntries(p).filter((e) => age(e.date) <= MAX_AGE);
+    // Tus compras y precios vistos: comparados contra tu propio promedio.
+    const es = priceEntries(p).filter((e) => age(e.date) <= MAX_AGE && (e.kind === 'compra' || e.kind === 'visto'));
     for (const e of es) {
       if (age(e.date) > DEAL_DAYS) continue;
       const others = es.filter((o) => o !== e);
@@ -104,6 +126,17 @@ export function deals() {
       const avg = sum(others, (o) => o.price) / others.length;
       const pct = ((avg - e.price) / avg) * 100;
       if (pct >= DEAL_DROP * 100) out.push({ p, entry: e, avg, pct });
+    }
+    // En línea (mismo producto): la tienda marca precio "antes", o está por debajo de su precio normal reciente.
+    for (const o of onlinePrices(p)) {
+      if (o.match === 'similar') continue;
+      const price = o.item.price;
+      const recent = (o.history || []).filter((h) => age(h[0]) <= 45).map((h) => h[1]).slice(0, -1).sort((a, b) => a - b);
+      const median = recent.length >= 3 ? recent[Math.floor(recent.length / 2)] : 0;
+      const before = Math.max(o.item.listPrice > price ? o.item.listPrice : 0, median);
+      if (!before) continue;
+      const pct = ((before - price) / before) * 100;
+      if (pct >= ONLINE_DEAL * 100) out.push({ p, entry: onlineEntry(o), avg: before, pct, online: true });
     }
   }
   // Un aviso por producto: el mejor descuento
@@ -126,7 +159,7 @@ export function basket(products) {
     const sp = storePrices(p);
     if (!sp.length) { unknown.push(p); continue; }
     cheapest.set(p.id, { store: sp[0].store, price: sp[0].last, qty });
-    split.push({ p, qty, store: sp[0].store, price: sp[0].last });
+    split.push({ p, qty, store: sp[0].store, price: sp[0].last, similar: sp[0].lastKind === 'similar' });
     for (const s of sp) {
       const st = stores.get(s.key) || { key: s.key, store: s.store, total: 0, items: [] };
       st.total += s.last * qty;

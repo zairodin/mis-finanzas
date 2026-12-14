@@ -1,3 +1,7 @@
 .claude/
 .DS_Store
 Thumbs.db
+
+# Llave del robot de precios (no subir)
+robot/.env
+robot/robot-pc.log

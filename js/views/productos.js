@@ -9,7 +9,7 @@ import {
   openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages, pickEmoji
 } from '../ui.js';
 import { lineChart } from '../charts.js';
-import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey } from '../prices.js';
+import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey, offersOf } from '../prices.js';
 
 export const CATEGORIES = [
   ['despensa', 'Despensa', '🛒'],
@@ -113,7 +113,7 @@ function storeSection(p) {
       const diff = i && best.last ? ((s.last - best.last) / best.last) * 100 : 0;
       return `<div class="list-item no-thumb">
         <div class="grow"><div class="title" style="font-size:15px">${esc(s.store)} ${i === 0 && sp.length > 1 ? '<span class="badge green">Más barato</span>' : ''}</div>
-          <div class="sub">${s.lastKind === 'visto' ? '👀 Visto' : '🧾 Comprado'} ${relDays(s.lastDate)}${s.count > 1 ? ` · mín ${money(s.min)}` : ''}</div></div>
+          <div class="sub">${{ visto: '👀 Visto', linea: '🌐 En línea', similar: '≈ Similar en línea' }[s.lastKind] || '🧾 Comprado'} ${relDays(s.lastDate)}${s.count > 1 ? ` · mín ${money(s.min)}` : ''}</div></div>
         <div class="trail right"><div class="bold num">${money(s.last)}</div><div class="xs">${i ? `<span class="neg">+${diff.toFixed(0)}%</span>` : ''}${unit(s.last)}</div></div>
       </div>`;
     }).join('')}</div>` : '<p class="muted small">Registra compras con tienda o anota precios que veas para comparar.</p>'}
@@ -130,6 +130,107 @@ function storeSection(p) {
         <div class="grow"><div class="title" style="font-size:15px">${esc(x.store || 'Sin tienda')}</div><div class="sub">${fmtDate(x.date, true)}${x.note ? ' · ' + esc(x.note) : ''}</div></div>
         <div class="trail bold num">${money(x.price)}</div>
       </div>`).join('')}</div>` : ''}`;
+}
+
+/* ---------- Precios en línea (robot) ---------- */
+const ONLINE_STORES = { walmart: 'Walmart', bodega: 'Bodega Aurrera', chedraui: 'Chedraui', costco: 'Costco', amazon: 'Amazon' };
+const MATCH_LABEL = { auto: 'Mismo producto', manual: 'Elegido por ti', similar: 'Similar', pending: 'Por confirmar', none: 'No lo encontré' };
+const ago = (iso) => {
+  if (!iso) return '';
+  const h = (Date.now() - new Date(iso)) / 3600e3;
+  return h < 1 ? 'hace un momento' : h < 24 ? `hace ${Math.round(h)} h` : `hace ${Math.round(h / 24)} d`;
+};
+const extImg = (src, cls = '') => src ? `<img class="ext-img ${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<div class="ext-img ext-none">🛒</div>';
+
+function onlineSection(p) {
+  if (p.watch === false) {
+    return `<div class="section-title">En tiendas en línea</div>
+      <div class="card row between"><span class="muted small">No se vigila el precio de este producto.</span><button class="link-btn" data-watch-on>Vigilar</button></div>`;
+  }
+  const rows = offersOf(p);
+  const byStore = Object.keys(ONLINE_STORES).map((k) => rows.find((o) => o.store === k) || { store: k, storeName: ONLINE_STORES[k], match: 'wait' });
+  const checked = rows.map((o) => o.checkedAt).sort().pop();
+  const needSize = rows.some((o) => o.needSize) && !(Number(p.size) > 0);
+  return `<div class="section-title">En tiendas en línea ${checked ? `<span class="muted">· revisado ${ago(checked)}</span>` : ''}</div>
+    ${needSize ? `<div class="alert blue tap" data-edit2 style="margin-bottom:8px"><div class="ic">📏</div><div class="small">Agrega el <b>contenido</b> (ej. 850 ml, 400 g) y buscaré productos <b>similares más baratos</b> cuando tu marca no esté en la tienda.</div></div>` : ''}
+    <div class="list">${byStore.map((o) => {
+      const has = o.item?.price > 0 && ['auto', 'manual', 'similar'].includes(o.match);
+      const sub = o.match === 'wait' ? 'Se revisará en la próxima vuelta del robot'
+        : has ? `${o.match === 'similar' ? '≈ ' : ''}${esc(o.item.title)}`
+        : o.match === 'pending' ? `${o.candidates?.length || 0} posibles · toca para elegir` : 'Sin resultados';
+      const badge = o.match === 'similar' ? '<span class="badge blue">Similar</span>' : o.match === 'pending' ? '<span class="badge orange">Por confirmar</span>' : o.match === 'manual' ? '<span class="badge green">Elegido</span>' : '';
+      return `<div class="list-item tap online-row" data-offer="${o.store}">
+        ${has ? extImg(o.item.img) : `<div class="ext-img ext-none">${o.match === 'pending' ? '❓' : '🛒'}</div>`}
+        <div class="grow"><div class="title" style="font-size:15px">${esc(o.storeName)} ${badge}</div>
+          <div class="sub ellipsis">${sub}</div></div>
+        <div class="trail right">${has ? `<div class="bold num">${money(o.match === 'similar' && o.equivPrice ? o.equivPrice : o.item.price)}</div>${o.item.listPrice > o.item.price ? `<div class="xs faint"><s>${money(o.item.listPrice)}</s></div>` : o.match === 'similar' && o.equivPrice ? `<div class="xs faint">${money(o.item.price)} su tamaño</div>` : ''}` : '<span class="faint">—</span>'}</div>
+      </div>`;
+    }).join('')}</div>
+    <p class="faint xs" style="margin-top:6px">El robot revisa estas tiendas varias veces al día. "Similar" es otra marca del mismo tipo, con el precio ajustado a tu tamaño.</p>`;
+}
+
+async function openOffer(p, storeKey_) {
+  const o = offersOf(p).find((x) => x.store === storeKey_);
+  const name = ONLINE_STORES[storeKey_];
+  if (!o) { toast('El robot aún no revisa esta tienda'); return; }
+  const cands = (o.candidates || []).filter((c) => c.price > 0);
+  const cur = o.item?.id;
+  openSheet({
+    title: name,
+    saveLabel: 'Listo',
+    body: `
+      ${o.item?.price > 0 && o.match !== 'pending' && o.match !== 'none' ? `<div class="form-label">Ahora usa</div>
+        <div class="list"><a class="list-item tap" href="${esc(o.item.url || '#')}" target="_blank" rel="noopener">${extImg(o.item.img)}
+          <div class="grow"><div class="title" style="font-size:15px">${esc(o.item.title)}</div><div class="sub">${MATCH_LABEL[o.match] || ''} · ver en la tienda ↗</div></div>
+          <div class="trail bold num">${money(o.item.price)}</div></a></div>` : ''}
+      <div class="form-label">${cands.length ? '¿Cuál es tu producto?' : 'No encontré resultados'}</div>
+      ${cands.length ? `<div class="list">${cands.map((c, i) => `<div class="list-item cand ${c.id === cur ? 'sel' : ''}" data-cand="${i}">
+        ${extImg(c.img)}
+        <div class="grow"><div class="title" style="font-size:14.5px;line-height:1.25">${esc(c.title)}</div>
+          <div class="row" style="gap:6px;margin-top:6px"><button type="button" class="btn small" data-same="${i}">Es este</button><button type="button" class="btn secondary small" data-sim="${i}">Similar</button></div></div>
+        <div class="trail bold num">${money(c.price)}</div>
+      </div>`).join('')}</div>` : ''}
+      <div class="btn-row" style="margin-top:14px">
+        ${p.links?.[storeKey_] ? '<button type="button" class="btn secondary" data-auto>Volver a automático</button>' : ''}
+        <button type="button" class="btn secondary" data-none>No lo vende</button>
+      </div>
+      <p class="faint xs center" style="margin-top:10px">Buscado como "${esc(o.query || p.name)}". Puedes cambiar el texto de búsqueda en Editar producto.</p>`,
+    onMount(sheet, close) {
+      const setLink = async (link, msg) => {
+        const fresh = find('products', p.id);
+        const links = { ...(fresh.links || {}) };
+        if (link == null) delete links[storeKey_]; else links[storeKey_] = link;
+        // Se ve al instante; el robot lo confirma en su siguiente vuelta.
+        const k = `${p.id}:${storeKey_}`;
+        if (state.offers[k]) {
+          if (link === 'none') delete state.offers[k];
+          else if (link?.id) {
+            const c = cands.find((x) => x.id === link.id);
+            state.offers[k] = { ...state.offers[k], match: link.kind === 'similar' ? 'similar' : 'manual', item: c, equivPrice: link.kind === 'similar' ? equivFor(fresh, c) : 0 };
+          }
+        }
+        close();
+        await save('products', { ...fresh, links });
+        toast(msg);
+      };
+      sheet.querySelectorAll('[data-same]').forEach((b) => { b.onclick = () => { const c = cands[+b.dataset.same]; setLink({ id: c.id, title: c.title }, 'Listo: ese es tu producto'); }; });
+      sheet.querySelectorAll('[data-sim]').forEach((b) => { b.onclick = () => { const c = cands[+b.dataset.sim]; setLink({ id: c.id, title: c.title, kind: 'similar' }, 'Guardado como similar'); }; });
+      sheet.querySelector('[data-none]').onclick = () => setLink('none', `${name}: no se comparará`);
+      const auto = sheet.querySelector('[data-auto]');
+      if (auto) auto.onclick = () => setLink(null, 'El robot volverá a buscarlo solo');
+    }
+  });
+}
+/** Precio de un similar ajustado al tamaño del producto (si ambos tamaños se conocen). */
+function equivFor(p, c) {
+  const a = Number(p.size) > 0 ? { L: [1, 'L'], ml: [1000, 'L'], kg: [1, 'kg'], g: [1000, 'kg'], pz: [1, 'pz'] }[p.sizeUnit] : null;
+  const m = String(c.title).toLowerCase().match(/(\d+(?:[.,]\d+)?)\s*(ml|l|lt|kg|g|gr|pz|piezas)\b/);
+  if (!a || !m) return 0;
+  const div = { ml: [1000, 'L'], l: [1, 'L'], lt: [1, 'L'], kg: [1, 'kg'], g: [1000, 'kg'], gr: [1000, 'kg'], pz: [1, 'pz'], piezas: [1, 'pz'] }[m[2]];
+  if (div[1] !== a[1]) return 0;
+  const mine = Number(p.size) / a[0];
+  const theirs = Number(m[1].replace(',', '.')) / div[0];
+  return Math.round((c.price / theirs) * mine * 100) / 100;
 }
 
 /** Hoja para anotar un precio visto en una tienda (sin comprar). */
@@ -205,6 +306,7 @@ function renderDetail(id) {
     </div>
 
     ${storeSection(p)}
+    ${onlineSection(p)}
 
     <div class="section-title">Historial de precios</div>
     <div class="card">${lineChart(points)}</div>
@@ -431,7 +533,12 @@ export function openProductForm(existing) {
         ${field('Unidad', `<select name="unit">${UNITS.map((u) => `<option ${u === p.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
         ${field('Contenido', `<div class="row" style="gap:6px;justify-content:flex-end"><input name="size" inputmode="decimal" placeholder="Ej. 1.4" value="${p.size ?? ''}" style="width:70px;text-align:right"><select name="sizeUnit">${SIZE_UNITS.map((u) => `<option ${u === (p.sizeUnit || 'L') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)}
       </div>
-      <div class="form-hint">El contenido (1.4 L, 900 g, 80 pz…) permite comparar el precio por litro o kilo entre presentaciones.</div>
+      <div class="form-hint">El contenido (1.4 L, 900 g, 80 pz…) permite comparar el precio por litro o kilo y buscar similares más baratos.</div>
+      <div class="form-group">
+        ${field('Vigilar precio en línea', `<label class="switch"><input type="checkbox" name="watch" ${p.watch === false ? '' : 'checked'}><span></span></label>`)}
+        ${field('Buscar como', `<input name="watchQuery" placeholder="Igual que el nombre" value="${esc(p.watchQuery || '')}" autocomplete="off">`)}
+      </div>
+      <div class="form-hint">El robot busca este producto en Walmart, Bodega Aurrera, Chedraui, Costco y Amazon. Cambia "Buscar como" si no lo encuentra (ej. "Suavitel primavera 850 ml").</div>
       <div class="form-group">
         ${field('En existencia', `<input name="stock" inputmode="decimal" value="${p.stock ?? 0}">`)}
         ${field('Mínimo deseado', `<input name="minStock" inputmode="decimal" value="${p.minStock ?? 0}">`)}
@@ -456,6 +563,7 @@ export function openProductForm(existing) {
         stock: num(val(sheet, 'stock')), minStock: num(val(sheet, 'minStock')),
         notes: val(sheet, 'notes'), imageId,
         size: num(val(sheet, 'size')) || null, sizeUnit: val(sheet, 'sizeUnit'),
+        watch: sheet.querySelector('[name=watch]').checked, watchQuery: val(sheet, 'watchQuery'),
         emoji: picker.emoji && picker.emoji !== '📷' ? picker.emoji : catEmoji(category)
       };
       if (!existing && num(val(sheet, 'price'))) {
@@ -485,6 +593,9 @@ export function render({ id }) {
           if (r === 'del') { await save('products', { ...p, seen: (p.seen || []).filter((y) => y.id !== el.dataset.seenid) }); toast('Precio eliminado'); }
         }));
         root.querySelector('[data-edit]').addEventListener('click', () => openProductForm(p));
+        root.querySelector('[data-edit2]')?.addEventListener('click', () => openProductForm(p));
+        root.querySelectorAll('[data-offer]').forEach((el) => el.addEventListener('click', () => openOffer(p, el.dataset.offer)));
+        root.querySelector('[data-watch-on]')?.addEventListener('click', async () => { await save('products', { ...p, watch: true }); toast('Se vigilará en la próxima vuelta del robot'); });
         root.querySelector('[data-del]').addEventListener('click', async () => {
           if (await confirmSheet({ title: `¿Eliminar "${p.name}"?`, message: 'Se borrará el producto y su historial de compras.' })) {
             await remove('products', id); location.hash = '#/productos'; toast('Producto eliminado');

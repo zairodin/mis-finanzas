@@ -54,6 +54,27 @@ Cada foto pasa por el editor (`js/imageeditor.js`) para que todas se vean iguale
   - Fotos normales: IA en el dispositivo (`js/bgremove.js`, modelo RMBG‑1.4 vía transformers.js, descarga única de ~44 MB). Uso personal/no comercial según su licencia.
   - Imágenes ya recortadas ("Copiar sujeto" en Fotos → **Pegar**) se usan directo.
 
+## Robot de precios
+
+Busca tus productos en tiendas en línea y guarda sus precios en tu cuenta. El comparador (Productos → ⚖️ Comparar precios) los usa solos, y si una tienda baja un precio 15 % o más avisa con 🔥 (y con notificación al abrir la app, si están activadas).
+
+| Tiendas | Quién las revisa | Cuándo |
+|---|---|---|
+| Chedraui, Costco, Amazon | GitHub Actions (`.github/workflows/robot-precios.yml`) | 4 veces al día |
+| Walmart, Bodega Aurrera | Tu PC (bloquean a la nube) | 9:00 y 19:00, o al prender la PC |
+
+- **Mismo producto**: se vincula solo si coinciden marca y tamaño. Si no está seguro queda **Por confirmar**: en el detalle del producto tocas la tienda y eliges "Es este", "Similar" o "No lo vende".
+- **Similar**: con marcas propias (p. ej. de Tiendas 3B) busca otra marca del mismo tipo y tamaño parecido y ajusta su precio a tu tamaño. Necesita el **Contenido** del producto (850 ml, 4 kg…).
+- En **Editar producto** puedes apagar "Vigilar precio en línea" o cambiar "Buscar como".
+
+Configuración (una sola vez):
+1. Supabase → SQL Editor: ejecutar `supabase/robot.sql` (crea la colección `offers` y las funciones del robot).
+2. La llave del robot está en `robot/.env` (no se sube a GitHub). Cópiala en GitHub → Settings → Secrets and variables → Actions → **New repository secret** con el nombre `ROBOT_TOKEN`.
+3. En la PC: `powershell -ExecutionPolicy Bypass -File robot\instalar-tarea-pc.ps1` (necesita Node.js). Registro en `robot/robot-pc.log`.
+
+Prueba manual: `node robot/robot.mjs --stores walmart --dry` (muestra lo que encuentra sin guardar).
+Leer precios de tiendas así es para uso personal; si la app se abre a más personas hay que buscar fuentes oficiales.
+
 ## Avisos de pago
 
 - Dentro de la app: alertas en Meses, número rojo en la pestaña y en el ícono, notificación al abrirla (si la activas).
@@ -77,6 +98,9 @@ js/sync.js            Cuenta (inicio de sesión) y sincronización con la nube
 js/imageeditor.js     Editor de fotos (encuadre, tono, sin fondo)
 js/bgremove.js        Quitar fondo con IA en el dispositivo
 supabase/schema.sql   Tablas y reglas de seguridad de la base de datos
+supabase/robot.sql    Colección de precios en línea y funciones del robot
+js/prices.js          Comparador: precios por tienda, canasta, ofertas
+robot/                Robot de precios (Node.js, sin dependencias) y tarea de Windows
 js/calc.js            Cálculos: mensualidades, frecuencias, presupuesto, salud financiera
 js/ui.js, charts.js   Componentes y gráficas
 js/views/*.js         Cada sección de la app

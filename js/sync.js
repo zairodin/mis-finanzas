@@ -4,12 +4,12 @@
 // los cambios hechos en otros dispositivos (gana la última modificación).
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import {
-  setSyncHooks, applyRemote, emit, wipe, markAllChanged, hasLocalData, getImageBlob, state, find
+  setSyncHooks, applyRemote, flushOffers, emit, wipe, markAllChanged, hasLocalData, getImageBlob, state, find
 } from './store.js';
 
 export const enabled = !!(SUPABASE_URL && SUPABASE_KEY);
 const BASE = SUPABASE_URL.replace(/\/$/, '');
-const LS = { session: 'mf-session', dirty: 'mf-dirty', lastPull: 'mf-lastpull', owner: 'mf-owner' };
+const LS = { session: 'mf-session', dirty: 'mf-dirty', lastPull: 'mf-lastpull', owner: 'mf-owner', offers: 'mf-offers-v1' };
 const BUCKET = 'images';
 
 /* =================== Sesión =================== */
@@ -106,7 +106,7 @@ export async function signOut() {
   const pending = pendingCount();
   try { if (session) await authFetch('logout', null, 'POST', session.access_token); } catch { /* ignorar */ }
   setSession(null);
-  dirty = {}; writeJSON(LS.dirty, null); writeJSON(LS.lastPull, null); writeJSON(LS.owner, null);
+  dirty = {}; writeJSON(LS.dirty, null); writeJSON(LS.lastPull, null); localStorage.removeItem(LS.offers); writeJSON(LS.owner, null);
   await wipe(true, false);
   window.dispatchEvent(new Event('auth-changed'));
   return pending;
@@ -117,7 +117,7 @@ async function adoptOwner() {
   const uid = session.user.id;
   const owner = localStorage.getItem(LS.owner);
   if (owner && owner !== uid) {
-    dirty = {}; writeJSON(LS.dirty, null); writeJSON(LS.lastPull, null);
+    dirty = {}; writeJSON(LS.dirty, null); writeJSON(LS.lastPull, null); localStorage.removeItem(LS.offers);
     await wipe(true, false);
   } else if (!owner && hasLocalData()) {
     await markAllChanged();
@@ -228,8 +228,15 @@ async function push() {
 }
 
 async function pull() {
-  const since = localStorage.getItem(LS.lastPull);
   let changed = false;
+  // Primera vez con precios en línea: traerlos completos (pudieron llegar antes de esta versión de la app).
+  if (!localStorage.getItem(LS.offers)) {
+    const rows = await rest('items?select=id,data&collection=eq.offers&deleted=eq.false&limit=5000');
+    for (const r of rows || []) await applyRemote('offers', r.id, r.data);
+    localStorage.setItem(LS.offers, '1');
+    changed = true;
+  }
+  const since = localStorage.getItem(LS.lastPull);
   let last = since;
   for (let page = 0; page < 50; page++) {
     const q = `items?select=collection,id,data,deleted,updated_at&order=updated_at.asc&limit=500${last ? `&updated_at=gt.${encodeURIComponent(last)}` : ''}`;
@@ -244,6 +251,7 @@ async function pull() {
     localStorage.setItem(LS.lastPull, last);
     if (rows.length < 500) break;
   }
+  await flushOffers();
   return changed;
 }
 

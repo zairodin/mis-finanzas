@@ -1,0 +1,30 @@
+name: Robot de precios
+# Revisa precios de Chedraui, Costco y Amazon cada 6 horas y los guarda en la cuenta.
+# (Walmart y Bodega Aurrera bloquean a los servidores en la nube: esas las revisa tu PC.)
+on:
+  schedule:
+    - cron: '17 1,7,13,19 * * *'   # 7:17, 13:17, 19:17 y 1:17 hora del centro de México
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: robot-precios
+  cancel-in-progress: false
+jobs:
+  precios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            robot
+            js/config.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Revisar precios
+        env:
+          ROBOT_TOKEN: ${{ secrets.ROBOT_TOKEN }}
+        run: node robot/robot.mjs --stores chedraui,costco,amazon

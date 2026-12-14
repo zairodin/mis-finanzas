@@ -20,6 +20,13 @@ function basketProducts() {
   return { list: state.products.filter((p) => productNeedsBuy(p)), manual: false };
 }
 
+/** " (revisados hace 3 h)" según la última vuelta del robot. */
+function onlineAgo() {
+  const last = Object.values(state.offers || {}).map((o) => o?.checkedAt || '').sort().pop();
+  if (!last) return '';
+  const h = (Date.now() - new Date(last)) / 3600e3;
+  return ` (revisados ${h < 1 ? 'hace un momento' : h < 24 ? `hace ${Math.round(h)} h` : `hace ${Math.round(h / 24)} d`})`;
+}
 const medal = (i) => ['🥇', '🥈', '🥉'][i] || String(i + 1);
 
 function basketHTML() {
@@ -34,7 +41,7 @@ function basketHTML() {
   }
   const b = basket(list);
   if (!b.ranking.length) {
-    return `${head}<div class="card center muted small" style="padding:22px">Aún no hay precios con tienda para estos productos.<br>Registra compras con tienda o anota precios vistos.</div>`;
+    return `${head}<div class="card center muted small" style="padding:22px">Aún no hay precios de otras tiendas para estos productos.<br>El robot los busca en línea varias veces al día.</div>`;
   }
   const top = b.ranking.slice(0, 5);
   const best = b.best;
@@ -74,7 +81,7 @@ function groupSplit(split) {
   for (const x of split) { const k = x.store; g.set(k, [...(g.get(k) || []), x]); }
   return [...g.entries()].map(([store, items]) => `
     <div class="split-store"><div class="small bold">📍 ${esc(store)}</div>
-      ${items.map((x) => `<div class="row between small"><span class="ellipsis">${x.qty > 1 ? `${x.qty} × ` : ''}${esc(x.p.name)}</span><span class="num">${money(x.price * x.qty)}</span></div>`).join('')}
+      ${items.map((x) => `<div class="row between small"><span class="ellipsis">${x.qty > 1 ? `${x.qty} × ` : ''}${x.similar ? '≈ ' : ''}${esc(x.p.name)}</span><span class="num">${money(x.price * x.qty)}</span></div>`).join('')}
     </div>`).join('');
 }
 
@@ -85,8 +92,8 @@ function dealsHTML() {
     <div class="list">${ds.map((d) => `<a class="list-item tap" href="#/productos/${d.p.id}">
       ${thumb(d.p, '', catEmoji(d.p.category))}
       <div class="grow"><div class="title ellipsis">${esc(d.p.name)}</div>
-        <div class="sub">📍 ${esc(d.entry.store ? storeLabel(d.entry.store) : 'Sin tienda')} · ${d.entry.kind === 'visto' ? 'visto' : 'comprado'} ${relDays(d.entry.date)}</div></div>
-      <div class="trail right"><div class="bold num">${money(d.entry.price)}</div><div class="xs pos">−${d.pct.toFixed(0)}% vs ${money(d.avg)}</div></div>
+        <div class="sub">📍 ${esc(d.entry.store ? storeLabel(d.entry.store) : 'Sin tienda')} · ${d.online ? '🌐 en línea' : d.entry.kind === 'visto' ? 'visto' : 'comprado'} ${relDays(d.entry.date)}</div></div>
+      <div class="trail right"><div class="bold num">${money(d.entry.price)}</div><div class="xs pos">−${d.pct.toFixed(0)}% ${d.online ? 'antes' : 'vs'} ${money(d.avg)}</div></div>
     </a>`).join('')}</div>`;
 }
 
@@ -99,7 +106,7 @@ function perProductHTML() {
       return `<a class="list-item tap" href="#/productos/${p.id}">
         ${thumb(p, '', catEmoji(p.category))}
         <div class="grow"><div class="title ellipsis">${esc(p.name)}</div>
-          <div class="sub ellipsis">${b ? `📍 ${esc(b.best.store)}${b.list.length > 1 ? ` · ${b.list.length} tiendas · hasta ${b.savePct.toFixed(0)}% menos` : ' · 1 tienda'}` : 'Sin precios con tienda'}</div></div>
+          <div class="sub ellipsis">${b ? `📍 ${b.best.lastKind === 'similar' ? '≈ ' : ''}${esc(b.best.store)}${b.list.length > 1 ? ` · ${b.list.length} tiendas · hasta ${b.savePct.toFixed(0)}% menos` : ' · 1 tienda'}` : 'Sin precios con tienda'}</div></div>
         <div class="trail right">${b ? `<div class="bold num">${money(b.best.last)}</div>${u ? `<div class="xs faint">${money(u.value)}/${u.base}</div>` : ''}` : '<span class="faint">—</span>'}</div>
       </a>`;
     }).join('')}</div>`;
@@ -147,7 +154,7 @@ export function render() {
       ${dealsHTML()}
       ${perProductHTML()}
       <button class="btn secondary block" style="margin-top:16px" data-seen2>👀 Anotar precio visto</button>
-      <p class="faint xs center" style="margin-top:8px">Los precios salen de tus compras y de los precios que anotas al verlos en una tienda.</p>`,
+      <p class="faint xs center" style="margin-top:8px">Los precios salen de tus compras, de los que anotas y de los que el robot revisa en Walmart, Bodega Aurrera, Chedraui, Costco y Amazon${onlineAgo()}. ≈ = producto similar de otra marca, con el precio ajustado a tu tamaño.</p>`,
     mount(root) {
       root.querySelector('[data-pick]')?.addEventListener('click', openPicker);
       root.querySelector('[data-seen2]')?.addEventListener('click', () => openSeenPrice());

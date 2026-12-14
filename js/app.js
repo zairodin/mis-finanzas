@@ -3,6 +3,7 @@ import { state, load, subscribe, saveSettings } from './store.js';
 import { hydrateImages, toast } from './ui.js';
 import { alertCount, instDone, instStatus, instNextDate } from './calc.js';
 import { money, todayISO, relDays } from './utils.js';
+import { deals } from './prices.js';
 import * as resumen from './views/resumen.js';
 import * as meses from './views/meses.js';
 import * as productos from './views/productos.js';
@@ -119,6 +120,31 @@ async function checkAlerts() {
   await saveSettings({ lastNotif: todayISO() });
 }
 window.addEventListener('check-alerts', checkAlerts);
+
+/** Ofertas en línea nuevas (las encuentra el robot): avisa una vez por producto, tienda y precio. */
+async function checkDealAlerts() {
+  if (!state.settings.notif || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const KEY = 'mf-deals-notified';
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* nada */ }
+  const keyOf = (d) => `${d.p.id}|${d.entry.store}|${d.entry.price}`;
+  const fresh = deals().filter((d) => d.online && !seen[keyOf(d)]);
+  if (!fresh.length) return;
+  const reg = await navigator.serviceWorker?.getRegistration();
+  for (const d of fresh.slice(0, 3)) {
+    const title = `🔥 ${d.p.name}: −${d.pct.toFixed(0)}%`;
+    const body = `📍 ${d.entry.store}: ${money(d.entry.price)} (antes ${money(d.avg)})`;
+    try {
+      if (reg) await reg.showNotification(title, { body, icon: './icons/icon-192.png', badge: './icons/icon-192.png', tag: 'deal-' + d.p.id });
+      else new Notification(title, { body });
+    } catch { /* algunos navegadores no permiten notificar aquí */ }
+  }
+  const now = Date.now();
+  fresh.forEach((d) => { seen[keyOf(d)] = now; });
+  for (const [k, t] of Object.entries(seen)) if (now - t > 60 * 864e5) delete seen[k]; // olvidar avisos de hace 2 meses
+  localStorage.setItem(KEY, JSON.stringify(seen));
+}
+window.addEventListener('sync-status', () => { checkDealAlerts().catch(() => {}); });
 
 /* ---------- Service worker ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
