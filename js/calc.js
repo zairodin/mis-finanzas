@@ -46,8 +46,8 @@ export function instDueInMonth(i, key) {
 export const cardsMonthly = (key = currentMonthKey()) => round2(sum(state.installments, (i) => instDueInMonth(i, key)));
 
 /* =================== Gustos (gastos no planeados) =================== */
-/** Compra a meses ligada a un gusto (si todavía existe). */
-export const gustoInst = (g) => (g.pay === 'meses' && g.instId ? state.installments.find((i) => i.id === g.instId) || null : null);
+/** Compra con tarjeta (a meses o a 1 pago) ligada a un gusto (si todavía existe). */
+export const gustoInst = (g) => ((g.pay === 'meses' || g.pay === 'tarjeta') && g.instId ? state.installments.find((i) => i.id === g.instId) || null : null);
 /** Gustos pagados de contado en el mes (si su compra a meses se borró, cuenta como contado). */
 export const gustosCashInMonth = (key) => round2(sum((state.gustos || []).filter((g) => monthKey(g.date) === key && !gustoInst(g)), (g) => g.amount));
 /** Mensualidades de gustos comprados a meses que tocan en el mes. */

@@ -4,7 +4,7 @@ import { state, save, remove, find } from '../store.js';
 import {
   money, esc, fmtDate, todayISO, num, round2, sum, currentMonthKey, shiftMonthKey, monthLabel, monthKey, addMonths, parseISO, toISO
 } from '../utils.js';
-import { gustosSpentInMonth, gustosCashInMonth, gustosMesesInMonth, gustoInst, instPaid, instDone, monthSummary } from '../calc.js';
+import { gustosSpentInMonth, gustosCashInMonth, gustosMesesInMonth, gustoInst, instPaid, instDone, instDueDate, monthSummary } from '../calc.js';
 import { openSheet, toast, confirmSheet, actionSheet, field, val, segmented, bindSegmented, ICONS, pickEmoji } from '../ui.js';
 import { openCardForm } from './meses.js';
 
@@ -18,7 +18,7 @@ export const GUSTO_CATS = [
   ['tecnologia', 'Tecnología', '🎧'],
   ['viajes', 'Viajes', '✈️'],
   ['regalos', 'Regalos', '🎁'],
-  ['otros', 'Otros', '✨']
+  ['otros', 'Otros', '🛍️']
 ];
 const catOf = (k) => GUSTO_CATS.find((c) => c[0] === k) || GUSTO_CATS[GUSTO_CATS.length - 1];
 const MOODS = [['si', '😍 Sí'], ['masomenos', '😐 Más o menos'], ['no', '😬 No']];
@@ -28,16 +28,17 @@ let monthSel = currentMonthKey();
 let catFilter = 'todos';
 
 /** Precio completo de un gusto (aunque sea a meses) para contar "cuánto te gastaste" en el mes. */
+const cardName = (i) => state.cards.find((c) => c.id === i.cardId)?.name || 'Tarjeta';
 const gustosOfMonth = (key) => (state.gustos || []).filter((g) => monthKey(g.date) === key);
 
 function gustoRow(g) {
   const c = catOf(g.cat);
   const inst = gustoInst(g);
-  const sub = [c[1], g.with ? `con ${esc(g.with)}` : '', inst ? `a ${inst.months} meses (${instPaid(inst)}/${inst.months})` : ''].filter(Boolean).join(' · ');
+  const sub = [c[1], g.with ? `con ${esc(g.with)}` : '', inst ? (inst.months > 1 ? `a ${inst.months} meses (${instPaid(inst)}/${inst.months})` : instDone(inst) ? `💳 ${esc(cardName(inst))} · pagado` : `💳 ${esc(cardName(inst))} · se paga ${fmtDate(inst.firstDate)}`) : ''].filter(Boolean).join(' · ');
   return `<div class="list-item tap" data-gusto="${g.id}">
     <div class="thumb">${esc(g.emoji || c[2])}</div>
     <div class="grow"><div class="title ellipsis">${esc(g.name || c[1])} ${moodEmoji(g.mood)}</div><div class="sub ellipsis">${sub}</div></div>
-    <div class="trail right"><div class="bold num">${money(g.amount)}</div>${inst ? `<div class="xs faint">${money(inst.monthly, true)}/mes</div>` : ''}</div>
+    <div class="trail right"><div class="bold num">${money(g.amount)}</div>${inst && inst.months > 1 ? `<div class="xs faint">${money(inst.monthly, true)}/mes</div>` : ''}</div>
   </div>`;
 }
 
@@ -57,6 +58,8 @@ function renderList() {
   const cash = gustosCashInMonth(key);
   const meses = gustosMesesInMonth(key);
   const prev = gustosSpentInMonth(shiftMonthKey(key, -1));
+  // Lo que compraste este mes con tarjeta y pagas en meses siguientes
+  const later = sum(items.map(gustoInst).filter(Boolean), (i) => { let t = 0; for (let k = 0; k < i.months; k++) if (monthKey(instDueDate(i, k)) > key) t += i.monthly; return t; });
   const budget = Number(state.plan.budgets?.gustos) || 0;
   const income = monthSummary(key).income;
   const ratio = budget ? total / budget : 0;
@@ -91,9 +94,10 @@ function renderList() {
         : `<div class="small" style="opacity:.9;margin-top:2px">${income ? `${((total / income) * 100).toFixed(0)}% de tu ingreso · ` : ''}<a href="#/resumen" data-plan style="color:inherit;text-decoration:underline">Ponle presupuesto</a></div>`}
       <div class="split">
         <div><div class="l">De contado</div><div class="v">${money(cash, true)}</div></div>
-        <div><div class="l">Mensualidades</div><div class="v">${money(meses, true)}</div></div>
+        <div><div class="l">Con tarjeta</div><div class="v">${money(meses, true)}</div></div>
       </div>
     </div>
+    ${later ? `<p class="small" style="margin:8px 4px 0">💳 Además, <b>${money(later, true)}</b> de gustos de este mes los pagas con tarjeta en los próximos meses.</p>` : ''}
     ${prev || total ? `<p class="small muted" style="margin:8px 4px 0">${prev ? (total > prev ? `▲ ${money(total - prev, true)} más que ${monthLabel(shiftMonthKey(key, -1)).split(' ')[0].toLowerCase()}` : total < prev ? `▼ ${money(prev - total, true)} menos que ${monthLabel(shiftMonthKey(key, -1)).split(' ')[0].toLowerCase()} 👏` : 'Igual que el mes pasado') : ''}</p>` : ''}
 
     ${items.length ? `<div class="chips" style="margin:12px 0">
@@ -113,12 +117,12 @@ function renderList() {
     ${rated.length >= 2 ? `<div class="card" style="margin-top:10px"><div class="row" style="gap:10px"><div style="font-size:26px">${regret ? '🤔' : '😍'}</div>
       <div class="small">${regret ? `Este mes <b>${money(regret, true)}</b> fueron en gustos que dijiste que <b>no valieron la pena</b>.` : 'Todos los gustos que calificaste este mes valieron la pena.'}</div></div></div>` : ''}
 
-    ${activeInst.length ? `<div class="section-title">Gustos a meses</div>
+    ${activeInst.length ? `<div class="section-title">Por pagar con tarjeta</div>
       <div class="list">${activeInst.map((i) => `<a class="list-item tap" href="#/meses/${i.id}">
         <div class="thumb">${esc(i.emoji || '🎉')}</div>
-        <div class="grow"><div class="title ellipsis">${esc(i.name)}</div><div class="sub">${instPaid(i)} de ${i.months} pagos</div></div>
-        <div class="trail right"><div class="bold num">${money(i.monthly, true)}</div><div class="xs faint">al mes</div></div></a>`).join('')}</div>` : ''}
-    <p class="faint xs center" style="margin-top:14px">Lo que compras a meses cuenta aquí con su mensualidad, no en Tarjetas, para no sumarlo dos veces.</p>`;
+        <div class="grow"><div class="title ellipsis">${esc(i.name)}</div><div class="sub">${i.months > 1 ? `${instPaid(i)} de ${i.months} pagos` : `💳 ${esc(cardName(i))} · se paga ${fmtDate(i.firstDate)}`}</div></div>
+        <div class="trail right"><div class="bold num">${money(i.monthly, true)}</div><div class="xs faint">${i.months > 1 ? 'al mes' : 'un pago'}</div></div></a>`).join('')}</div>` : ''}
+    <p class="faint xs center" style="margin-top:14px">Lo que pagas con tarjeta cuenta aquí en el mes en que lo pagas (a meses, cada mensualidad), no en Tarjetas, para no sumarlo dos veces.</p>`;
 }
 
 /** Fecha del primer pago: el próximo día de pago de la tarjeta después de la compra, o un mes después. */
@@ -152,15 +156,18 @@ export function openGustoForm(existing) {
         ${field('¿Con quién?', `<input name="with" list="gwith" placeholder="Opcional" value="${esc(g.with || '')}" autocomplete="off"><datalist id="gwith">${withs.map((w) => `<option value="${esc(w)}">`).join('')}</datalist>`)}
       </div>
       <div class="form-label">¿Cómo lo pagaste?</div>
-      <div class="form-group"><div class="field">${segmented('pay', [['contado', 'Contado'], ['meses', 'A meses']], g.pay === 'meses' ? 'meses' : 'contado')}</div></div>
-      <div data-meses ${g.pay === 'meses' ? '' : 'hidden'}>
+      <div class="form-group"><div class="field">${segmented('pay', [['contado', 'Contado'], ['tarjeta', 'Tarjeta 1 mes'], ['meses', 'A meses']], g.pay || 'contado')}</div></div>
+      <div class="form-hint" data-payhint style="margin-top:-4px"></div>
+      <div data-meses ${g.pay === 'meses' || g.pay === 'tarjeta' ? '' : 'hidden'}>
         <div class="form-group">
-          ${field('Tarjeta', `<select name="cardId">${cardOptions()}</select>`)}
+          ${field('Tarjeta de crédito', `<select name="cardId">${cardOptions()}</select>`)}
+          <div data-msi style="display:${g.pay === 'meses' ? 'contents' : 'none'}">
           ${field('Meses sin intereses', `<input name="months" inputmode="numeric" value="${g.months || 6}">`)}
           <div class="field"><div class="chips" data-months>${[3, 6, 9, 12, 18, 24].map((m) => `<button type="button" class="chip ${m === Number(g.months) ? 'active' : ''}" data-m="${m}">${m}</button>`).join('')}</div></div>
           <div class="field"><span class="muted small" data-monthly style="padding:10px 0"></span></div>
+          </div>
+          <div class="field" data-paydate-row><label>Se paga el</label><span class="muted" data-paydate></span></div>
         </div>
-        <div class="form-hint">Se agrega también en Meses para avisarte de cada pago. Si tiene intereses, ajústalo allá.</div>
       </div>
       <div class="form-label">¿Valió la pena? <span class="faint">(opcional, puedes decidirlo después)</span></div>
       <div class="form-group"><div class="field">${segmented('mood', MOODS, g.mood || '')}</div></div>
@@ -182,9 +189,19 @@ export function openGustoForm(existing) {
         sheet.querySelector('[data-monthly]').innerHTML = a && m ? `Mensualidad: <b>${money(a / m)}</b> × ${m}` : 'Escribe el monto y los meses.';
         sheet.querySelectorAll('[data-m]').forEach((b) => b.classList.toggle('active', b.dataset.m === String(m)));
       };
+      const payUI = (v) => {
+        sheet.querySelector('[data-meses]').hidden = v === 'contado';
+        sheet.querySelector('[data-msi]').style.display = v === 'meses' ? 'contents' : 'none';
+        const card = state.cards.find((c) => c.id === $('cardId').value);
+        sheet.querySelector('[data-paydate]').textContent = fmtDate(firstPayDate($('date').value || todayISO(), card)) + (card?.payDay ? '' : ' (aprox.)');
+        sheet.querySelector('[data-paydate-row] label').textContent = v === 'meses' ? 'Primer pago' : 'Se paga el';
+        sheet.querySelector('[data-payhint]').textContent = v === 'contado' ? 'Efectivo, débito o transferencia: sale de tu dinero hoy.'
+          : v === 'tarjeta' ? 'Con tu tarjeta de crédito en una sola exhibición: cuenta en el mes en que pagas la tarjeta y te aviso en Meses.'
+          : 'Se agrega también en Meses para avisarte de cada pago. Si tiene intereses, ajústalo allá.';
+      };
       sheet._pay = bindSegmented(sheet, 'pay', (v) => {
-        sheet.querySelector('[data-meses]').hidden = v !== 'meses';
-        if (v === 'meses' && !state.cards.length) openCardForm(null, (card) => { g.cardId = card.id; $('cardId').innerHTML = cardOptions(); });
+        payUI(v);
+        if (v !== 'contado' && !state.cards.length) openCardForm(null, (card) => { g.cardId = card.id; $('cardId').innerHTML = cardOptions(); });
       });
       sheet._mood = bindSegmented(sheet, 'mood');
       sheet.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => { $('months').value = b.dataset.m; monthlyText(); }));
@@ -192,18 +209,21 @@ export function openGustoForm(existing) {
       $('cardId').addEventListener('change', () => {
         if ($('cardId').value !== '__new') return;
         $('cardId').value = g.cardId || state.cards[0]?.id || '';
-        openCardForm(null, (card) => { g.cardId = card.id; $('cardId').innerHTML = cardOptions(); });
+        openCardForm(null, (card) => { g.cardId = card.id; $('cardId').innerHTML = cardOptions(); payUI(sheet._pay()); });
       });
+      $('cardId').addEventListener('change', () => payUI(sheet._pay()));
+      $('date').addEventListener('change', () => payUI(sheet._pay()));
       monthlyText();
+      payUI(g.pay || 'contado');
     },
     async onSave(sheet) {
       const amount = round2(num(val(sheet, 'amount')));
       if (!(amount > 0)) { toast('Escribe cuánto gastaste'); return false; }
       const pay = sheet._pay() || 'contado';
-      const months = Math.round(num(val(sheet, 'months')));
+      const months = pay === 'tarjeta' ? 1 : Math.round(num(val(sheet, 'months')));
       const cardId = val(sheet, 'cardId');
       if (pay === 'meses' && (!months || months < 2)) { toast('Indica a cuántos meses'); return false; }
-      if (pay === 'meses' && (!cardId || cardId === '__new')) { toast('Elige la tarjeta'); return false; }
+      if (pay !== 'contado' && (!cardId || cardId === '__new')) { toast('Elige la tarjeta'); return false; }
       const date = val(sheet, 'date') || todayISO();
       const name = val(sheet, 'name') || catOf(g.cat)[1];
       const obj = {
@@ -212,8 +232,9 @@ export function openGustoForm(existing) {
       };
       delete obj.months; delete obj.cardId;
       if (!obj.id) obj.id = 'g_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      // Compra a meses ligada
-      if (pay === 'meses') {
+      let payDate = '';
+      // Compra con tarjeta ligada (a meses o a un solo pago)
+      if (pay === 'meses' || pay === 'tarjeta') {
         const prevInst = obj.instId ? find('installments', obj.instId) : null;
         const card = state.cards.find((c) => c.id === cardId);
         const ins = {
@@ -221,18 +242,19 @@ export function openGustoForm(existing) {
           name, emoji: emoji || catOf(g.cat)[2], cardId, price: amount, months,
           monthly: round2(amount / months), gustoId: obj.id,
           firstDate: prevInst && prevInst.cardId === cardId && monthKey(prevInst.firstDate) >= monthKey(date) ? prevInst.firstDate : firstPayDate(date, card),
-          notes: prevInst?.notes || 'Gusto'
+          notes: prevInst?.notes || (pay === 'tarjeta' ? 'Gusto · tarjeta a 1 mes' : 'Gusto')
         };
         if (prevInst?.type === 'interes') { ins.type = 'interes'; ins.monthly = prevInst.monthly; }
         await save('installments', ins);
         obj.instId = ins.id;
+        payDate = ins.firstDate;
       } else if (obj.instId) {
         const prevInst = find('installments', obj.instId);
         if (prevInst) await remove('installments', prevInst.id);
         obj.instId = null;
       }
       await save('gustos', obj);
-      toast(existing ? 'Cambios guardados' : pay === 'meses' ? `Anotado · ${money(amount / months)} al mes en ${months} meses` : `Anotado: ${money(amount)}`);
+      toast(existing ? 'Cambios guardados' : pay === 'meses' ? `Anotado · ${money(amount / months)} al mes en ${months} meses` : pay === 'tarjeta' ? `Anotado · se paga con la tarjeta el ${fmtDate(payDate)}` : `Anotado: ${money(amount)}`);
       if (monthKey(date) !== monthSel) monthSel = monthKey(date);
     }
   });
