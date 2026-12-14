@@ -99,6 +99,7 @@ js/imageeditor.js     Editor de fotos (encuadre, tono, sin fondo)
 js/bgremove.js        Quitar fondo con IA en el dispositivo
 supabase/schema.sql   Tablas y reglas de seguridad de la base de datos
 supabase/robot.sql    Colección de precios en línea y funciones del robot
+supabase/gustos.sql   Permite la colección "gustos" (ejecutar una vez, v1.7)
 js/prices.js          Comparador: precios por tienda, canasta, ofertas
 robot/                Robot de precios (Node.js, sin dependencias) y tarea de Windows
 js/cards.js           Diseños de tarjetas (se reconocen por el nombre)

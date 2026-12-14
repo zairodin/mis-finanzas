@@ -45,6 +45,15 @@ export function instDueInMonth(i, key) {
 }
 export const cardsMonthly = (key = currentMonthKey()) => round2(sum(state.installments, (i) => instDueInMonth(i, key)));
 
+/* =================== Gustos (gastos no planeados) =================== */
+/** Compra a meses ligada a un gusto (si todavía existe). */
+export const gustoInst = (g) => (g.pay === 'meses' && g.instId ? state.installments.find((i) => i.id === g.instId) || null : null);
+/** Gustos pagados de contado en el mes (si su compra a meses se borró, cuenta como contado). */
+export const gustosCashInMonth = (key) => round2(sum((state.gustos || []).filter((g) => monthKey(g.date) === key && !gustoInst(g)), (g) => g.amount));
+/** Mensualidades de gustos comprados a meses que tocan en el mes. */
+export const gustosMesesInMonth = (key) => round2(sum(state.installments.filter((i) => i.gustoId), (i) => instDueInMonth(i, key)));
+export const gustosSpentInMonth = (key = currentMonthKey()) => round2(gustosCashInMonth(key) + gustosMesesInMonth(key));
+
 /* =================== Historial / frecuencias =================== */
 function avgInterval(dates) {
   const uniq = [...new Set(dates)].sort();
@@ -140,18 +149,22 @@ export const incomeTotal = () => round2(sum(state.plan.income || [], (x) => x.am
 export function monthSummary(key = currentMonthKey()) {
   const productos = productsSpentInMonth(key);
   const servicios = servicesSpentInMonth(key);
-  const tarjetas = cardsMonthly(key);
+  const deuda = cardsMonthly(key);                 // todas las mensualidades (para medir endeudamiento)
+  const gustosMeses = gustosMesesInMonth(key);
+  const tarjetas = round2(deuda - gustosMeses);     // las de gustos se cuentan en Gustos
+  const gustos = round2(gustosCashInMonth(key) + gustosMeses);
   const ahorro = savingsInMonth(key);
   const income = incomeTotal();
-  const spent = round2(productos + servicios + tarjetas);
-  return { key, income, productos, servicios, tarjetas, ahorro, spent, available: round2(income - spent - ahorro) };
+  const spent = round2(productos + servicios + tarjetas + gustos);
+  return { key, income, productos, servicios, tarjetas, gustos, deuda, ahorro, spent, available: round2(income - spent - ahorro) };
 }
 
 export function history(months = 6, endKey = currentMonthKey()) {
   const out = [];
   for (let k = months - 1; k >= 0; k--) {
     const key = shiftMonthKey(endKey, -k);
-    out.push({ key, productos: productsSpentInMonth(key), servicios: servicesSpentInMonth(key), tarjetas: cardsMonthly(key), ahorro: savingsInMonth(key) });
+    const gm = gustosMesesInMonth(key);
+    out.push({ key, productos: productsSpentInMonth(key), servicios: servicesSpentInMonth(key), tarjetas: round2(cardsMonthly(key) - gm), gustos: round2(gustosCashInMonth(key) + gm), ahorro: savingsInMonth(key) });
   }
   return out;
 }
@@ -167,7 +180,7 @@ export function health(key = currentMonthKey()) {
   let score = 0;
 
   // 1) Endeudamiento con tarjetas (30 pts)
-  const debtRatio = m.tarjetas / income;
+  const debtRatio = m.deuda / income;
   const dPts = debtRatio <= 0.15 ? 30 : debtRatio <= 0.25 ? 24 : debtRatio <= 0.35 ? 15 : debtRatio <= 0.45 ? 7 : 0;
   score += dPts;
   factors.push({ ic: '💳', tone: dPts >= 24 ? 'green' : dPts >= 15 ? 'orange' : 'red', t: `Mensualidades: ${(debtRatio * 100).toFixed(0)}% de tu ingreso`, d: dPts >= 24 ? 'Nivel sano (ideal menos de 25%).' : dPts >= 15 ? 'Cuidado: evita nuevas compras a meses.' : 'Endeudamiento alto, prioriza liquidar.' });
@@ -180,7 +193,7 @@ export function health(key = currentMonthKey()) {
 
   // 3) Apego al presupuesto (20 pts)
   const b = state.plan.budgets || {};
-  const cats = ['productos', 'servicios', 'tarjetas'].filter((c) => Number(b[c]) > 0);
+  const cats = ['productos', 'servicios', 'tarjetas', 'gustos'].filter((c) => Number(b[c]) > 0);
   if (cats.length) {
     const over = cats.filter((c) => m[c] > b[c] * 1.0001);
     const bPts = Math.round(20 * (1 - over.length / cats.length));

@@ -23,6 +23,7 @@
   --c-serv: #0a7aff;
   --c-card: #8e44ec;
   --c-save: #e88a00;
+  --c-gust: #e5397a;
   --radius: 16px;
   --radius-sm: 11px;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.04);
@@ -59,6 +60,7 @@
     --c-serv: #3d9bff;
     --c-card: #b27dff;
     --c-save: #ffa53a;
+    --c-gust: #ff5c96;
     --shadow: none;
   }
 }
@@ -307,7 +309,7 @@ a { color: var(--blue); text-decoration: none; }
 /* ============ Tab bar ============ */
 .tabbar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   padding: 6px 4px calc(var(--safe-bottom) + 2px);
   min-height: calc(var(--tabbar-h) + var(--safe-bottom));
   background: color-mix(in srgb, var(--bg-elev) 80%, transparent);
@@ -605,3 +607,21 @@ a.list-item { text-decoration: none; color: inherit; }
 .ccard.md .cc-name { display: none; }
 .ccard.mini .cc-mc { height: 30%; }
 .field .link-btn { margin-left: auto; }
+
+/* ---------- Selector de íconos ---------- */
+.emoji-search { margin-bottom: 6px; }
+.emoji-group { font-size: 12px; font-weight: 650; color: var(--text-2); text-transform: uppercase; letter-spacing: .02em; margin: 12px 4px 0; }
+
+/* ---------- Gustos ---------- */
+.hero.gust { background: linear-gradient(135deg, #f0508a 0%, #d63a7a 55%, #9b3fd6 100%); box-shadow: 0 10px 30px rgba(214, 58, 122, 0.25); }
+.progress.light { background: rgba(255, 255, 255, 0.25); }
+.progress.light > span { background: #fff; }
+.amount-in { display: flex; align-items: baseline; justify-content: center; gap: 4px; padding: 6px 0 14px; }
+.amount-in span { font-size: 30px; font-weight: 700; color: var(--text-3); }
+.amount-in input { font-family: var(--font-num); font-size: 44px; font-weight: 750; letter-spacing: -0.03em; border: 0; background: none; outline: none; width: 7ch; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+.gcat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.gcat-grid button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 2px; border-radius: 12px; background: var(--bg-elev); font-size: 10.5px; line-height: 1.15; color: var(--text-2); text-align: center; }
+.gcat-grid button span { font-size: 22px; }
+.gcat-grid button.active { background: var(--c-gust); color: #fff; }
+.stock-box { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.stock-lbl { font-size: 10.5px; font-weight: 600; color: var(--text-3); white-space: nowrap; }

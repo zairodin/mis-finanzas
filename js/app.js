@@ -8,13 +8,14 @@ import * as resumen from './views/resumen.js';
 import * as meses from './views/meses.js';
 import * as productos from './views/productos.js';
 import * as servicios from './views/servicios.js';
+import * as gustos from './views/gustos.js';
 import * as metas from './views/metas.js';
 import * as ajustes from './views/ajustes.js';
 import * as comparar from './views/comparar.js';
 import { enabled as syncEnabled, initSync, isLoggedIn, handleAuthRedirect, syncNow } from './sync.js';
 import { showAuth } from './views/login.js';
 
-const VIEWS = { resumen, meses, productos, servicios, metas, ajustes, comparar };
+const VIEWS = { resumen, meses, productos, servicios, gustos, metas, ajustes, comparar };
 const TAB_OF = { ajustes: 'resumen', comparar: 'productos' };
 
 const $ = (id) => document.getElementById(id);

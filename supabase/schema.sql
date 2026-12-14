@@ -5,7 +5,7 @@
 --    (cards, installments, products, services, goals, kv) de un usuario.
 create table if not exists public.items (
   user_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
-  collection text        not null check (collection in ('cards', 'installments', 'products', 'services', 'goals', 'kv')),
+  collection text        not null check (collection in ('cards', 'installments', 'products', 'services', 'goals', 'gustos', 'kv', 'offers')),
   id         text        not null,
   data       jsonb,
   deleted    boolean     not null default false,

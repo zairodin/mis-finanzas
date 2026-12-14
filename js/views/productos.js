@@ -114,10 +114,13 @@ function row(p) {
       <div class="title ellipsis">${esc(p.name)}</div>
       <div class="sub ellipsis">${need ? '<span class="badge orange">Comprar</span> ' : ''}${sub}</div>
     </div>
-    <div class="stepper" data-stepper="${p.id}">
-      <button type="button" data-step="-1" aria-label="Usé uno">−</button>
-      <span class="val ${Number(p.stock) <= 0 ? 'neg' : ''}">${fmtQty(p.stock)}</span>
-      <button type="button" data-step="1" aria-label="Agregar uno">+</button>
+    <div class="stock-box">
+      <div class="stock-lbl">🏠 En casa</div>
+      <div class="stepper" data-stepper="${p.id}" title="Cuántos tienes en casa">
+        <button type="button" data-step="-1" aria-label="Usé uno">−</button>
+        <span class="val ${Number(p.stock) <= 0 ? 'neg' : ''}" aria-label="En casa">${fmtQty(p.stock)}</span>
+        <button type="button" data-step="1" aria-label="Agregar uno">+</button>
+      </div>
     </div>
   </div>`;
 }
@@ -353,7 +356,7 @@ function renderDetail(id) {
 
     <div class="card" style="margin-top:14px">
       <div class="row between">
-        <div><div class="muted small">En existencia</div><div class="bold" style="font-size:24px">${fmtQty(p.stock)} <span class="muted" style="font-size:15px;font-weight:500">${esc(p.unit || 'pz')}</span></div>
+        <div><div class="muted small">🏠 Tienes en casa</div><div class="bold" style="font-size:24px">${fmtQty(p.stock)} <span class="muted" style="font-size:15px;font-weight:500">${esc(p.unit || 'pz')}</span></div>
         ${Number(p.minStock) > 0 ? `<div class="xs muted">Mínimo deseado: ${fmtQty(p.minStock)}</div>` : ''}</div>
         <div class="stepper" style="height:40px" data-stepper="${p.id}">
           <button type="button" data-step="-1" style="width:44px;height:40px">−</button>

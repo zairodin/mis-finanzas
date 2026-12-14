@@ -1,5 +1,6 @@
 // Componentes de interfaz: hojas modales, avisos, confirmaciones, selector de foto.
 import { esc } from './utils.js';
+import { EMOJI_GROUPS } from './emojis.js';
 import { openImageEditor, imageFromClipboard } from './imageeditor.js';
 import { saveImage, imageURL } from './store.js';
 
@@ -199,20 +200,38 @@ export function photoPickerHTML(obj, fallback = '📷') {
   </div>`;
 }
 
-const EMOJIS = ['🏍️', '🚗', '📱', '💻', '📺', '🧊', '🛋️', '🛏️', '🎮', '⌚', '👟', '🎧', '📷', '🚲', '🏠', '✈️',
-  '🛒', '🥛', '🥚', '🍞', '🍎', '🥩', '🍗', '🧀', '☕', '🥤', '🍝', '🧂', '🧻', '🧴', '🧼', '🪥',
-  '🧺', '🧽', '🐶', '🐱', '💊', '👶', '🔥', '💡', '🚰', '🌐', '📞', '🎬', '🏋️', '🛡️', '🚿', '⛽',
-  '🎓', '🏖️', '⛑️', '💍', '🎁', '🪴', '🔧', '📦', '💳', '💰', '🐷', '🎯', '🧾', '⭐'];
+/** Selector de íconos: grupos, buscador y campo para cualquier emoji. Llama onPick(emoji). */
+function openEmojiSheet(current, onPick) {
+  const grid = (groups) => groups.map(([name, , list]) => `<div class="emoji-group">${esc(name)}</div><div class="emoji-grid">${[...new Set(list)].map((e) => `<button type="button" class="${e === current ? 'active' : ''}">${e}</button>`).join('')}</div>`).join('');
+  const { sheet: es, close } = openSheet({
+    title: 'Elige un ícono', cancelLabel: 'Cerrar',
+    body: `<div class="search emoji-search">${ICONS.search}<input type="search" placeholder="Buscar: comida, cita, viaje, ropa…" data-esearch></div>
+      <div data-egrid>${grid(EMOJI_GROUPS)}</div>
+      <div class="form-group" style="margin-top:12px">
+        <div class="field"><label>¿No está? Escribe o pega uno</label><input data-eown maxlength="8" placeholder="😀" style="width:70px;font-size:22px;text-align:center"></div>
+      </div>`
+  });
+  const bind = () => es.querySelectorAll('.emoji-grid button').forEach((b) => { b.onclick = () => { onPick(b.textContent); close(); }; });
+  bind();
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  es.querySelector('[data-esearch]').addEventListener('input', (e) => {
+    const q = norm(e.target.value.trim());
+    const groups = q ? EMOJI_GROUPS.filter(([n, words]) => norm(n + ' ' + words).includes(q)) : EMOJI_GROUPS;
+    es.querySelector('[data-egrid]').innerHTML = groups.length ? grid(groups) : '<p class="muted center small" style="padding:16px">Sin resultados. Prueba otra palabra o escribe el emoji abajo.</p>';
+    bind();
+  });
+  es.querySelector('[data-eown]').addEventListener('change', (e) => {
+    const v = [...e.target.value.trim()].slice(0, 4).join('');
+    if (v && /\p{Extended_Pictographic}/u.test(v)) { onPick(v); close(); } else if (v) toast('Escribe un emoji');
+  });
+  return es;
+}
 
 /** Hoja para elegir un ícono. Devuelve el emoji o null. */
 export function pickEmoji(current) {
   return new Promise((resolve) => {
-    const { sheet: es, close } = openSheet({
-      title: 'Elige un ícono', cancelLabel: 'Cerrar',
-      body: `<div class="form-group"><div class="emoji-grid">${EMOJIS.map((e) => `<button type="button" class="${e === current ? 'active' : ''}">${e}</button>`).join('')}</div></div>`
-    });
     let picked = null;
-    es.querySelectorAll('.emoji-grid button').forEach((b) => { b.onclick = () => { picked = b.textContent; close(); }; });
+    const es = openEmojiSheet(current, (e) => { picked = e; });
     const obs = new MutationObserver(() => { if (!es.isConnected) { obs.disconnect(); resolve(picked); } });
     obs.observe(document.getElementById('sheetRoot'), { childList: true });
   });
@@ -265,18 +284,12 @@ export function bindPhotoPicker(sheet, obj = {}) {
     showEmoji(state.emoji || '📷');
   });
   box.querySelector('[data-photo-emoji]').addEventListener('click', () => {
-    const { sheet: es, close } = openSheet({
-      title: 'Elige un ícono', cancelLabel: 'Cerrar',
-      body: `<div class="form-group"><div class="emoji-grid">${EMOJIS.map((e) => `<button type="button" class="${e === state.emoji ? 'active' : ''}">${e}</button>`).join('')}</div></div>`
-    });
-    es.querySelectorAll('.emoji-grid button').forEach((b) => {
-      b.onclick = () => {
-        state.emoji = b.textContent;
-        if (!state.blob && (state.removed || !obj.imageId)) showEmoji(state.emoji);
-        close();
-      };
+    openEmojiSheet(state.emoji, (e) => {
+      state.emoji = e;
+      if (!state.blob && (state.removed || !obj.imageId)) showEmoji(state.emoji);
     });
   });
+
 
   return {
     get emoji() { return state.emoji; },

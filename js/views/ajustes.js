@@ -8,7 +8,7 @@ import { relDays } from '../utils.js';
 import { openCardForm } from './meses.js';
 import { cardArt } from '../cards.js';
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 

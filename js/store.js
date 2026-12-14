@@ -7,18 +7,18 @@ export const DEFAULT_SETTINGS = { alertDays: 5, notif: false, lastNotif: '', bac
 export const LOCAL_SETTINGS = ['notif', 'lastNotif', 'backupAt'];
 export const DEFAULT_PLAN = {
   income: [{ id: 'sueldo', name: 'Sueldo mensual', amount: 0 }],
-  budgets: { productos: 0, servicios: 0, tarjetas: 0, ahorro: 0 }
+  budgets: { productos: 0, servicios: 0, tarjetas: 0, gustos: 0, ahorro: 0 }
 };
 
 export const state = {
-  cards: [], installments: [], products: [], services: [], goals: [],
+  cards: [], installments: [], products: [], services: [], goals: [], gustos: [],
   settings: { ...DEFAULT_SETTINGS },
   plan: structuredClone(DEFAULT_PLAN),
   offers: {},   // precios que encuentra el robot en tiendas en línea: id → datos (solo lectura)
   ready: false
 };
 
-export const COLLECTIONS = ['cards', 'installments', 'products', 'services', 'goals'];
+export const COLLECTIONS = ['cards', 'installments', 'products', 'services', 'goals', 'gustos'];
 const listeners = new Set();
 export const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 export const emit = () => listeners.forEach((fn) => fn());
@@ -36,10 +36,10 @@ export async function markAllChanged() {
 }
 
 export async function load() {
-  const [cards, installments, products, services, goals, kv] = await Promise.all(
+  const [cards, installments, products, services, goals, gustos, kv] = await Promise.all(
     [...COLLECTIONS, 'kv'].map((s) => db.getAll(s))
   );
-  Object.assign(state, { cards, installments, products, services, goals });
+  Object.assign(state, { cards, installments, products, services, goals, gustos });
   const kvMap = Object.fromEntries(kv.map((r) => [r.key, r.value]));
   state.settings = { ...DEFAULT_SETTINGS, ...(kvMap.settings || {}) };
   state.plan = { ...structuredClone(DEFAULT_PLAN), ...(kvMap.plan || {}) };

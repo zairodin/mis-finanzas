@@ -1,7 +1,7 @@
 // Envoltura mínima de IndexedDB. Todo se guarda localmente en el dispositivo.
 const DB_NAME = 'mis-finanzas';
-const DB_VERSION = 1;
-export const STORES = ['cards', 'installments', 'products', 'services', 'goals', 'kv', 'images'];
+const DB_VERSION = 2;
+export const STORES = ['cards', 'installments', 'products', 'services', 'goals', 'gustos', 'kv', 'images'];
 
 let dbPromise = null;
 

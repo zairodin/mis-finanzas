@@ -4,7 +4,7 @@ import {
   money, esc, fmtDate, relDays, num, uid, currentMonthKey, shiftMonthKey, monthLabel, monthShort, sum, round2, todayISO, parseISO
 } from '../utils.js';
 import {
-  monthSummary, health, history, upcoming, incomeTotal, productStats, productNeedsBuy, serviceStats, cardsMonthly
+  monthSummary, health, history, upcoming, incomeTotal, productStats, productNeedsBuy, serviceStats, cardsMonthly, gustosSpentInMonth, gustosMesesInMonth
 } from '../calc.js';
 import { openSheet, toast, thumb, field, val, ICONS, CHEV } from '../ui.js';
 import { ring, stackedBars, donut } from '../charts.js';
@@ -16,11 +16,12 @@ const APARTADOS = [
   { key: 'productos', name: 'Productos', ic: '🛒', color: 'var(--c-prod)', href: '#/productos' },
   { key: 'servicios', name: 'Servicios', ic: '⚡', color: 'var(--c-serv)', href: '#/servicios' },
   { key: 'tarjetas', name: 'Tarjetas (meses)', ic: '💳', color: 'var(--c-card)', href: '#/meses' },
+  { key: 'gustos', name: 'Gustos', ic: '🎉', color: 'var(--c-gust)', href: '#/gustos' },
   { key: 'ahorro', name: 'Ahorro / metas', ic: '🐷', color: 'var(--c-save)', href: '#/metas' }
 ];
 
 function isEmpty() {
-  return !state.installments.length && !state.products.length && !state.services.length && !state.goals.length && !incomeTotal();
+  return !state.installments.length && !(state.gustos || []).length && !state.products.length && !state.services.length && !state.goals.length && !incomeTotal();
 }
 
 function welcome() {
@@ -37,6 +38,7 @@ function welcome() {
     ${[['💳', 'Compras a meses', 'MSI y con intereses, foto, avance y aviso de pago', '#/meses'],
       ['🛒', 'Productos', 'Despensa, higiene, insumos: precios, existencia y frecuencia', '#/productos'],
       ['⚡', 'Servicios', 'Gas, luz, agua… cuándo toca y cuánto costó', '#/servicios'],
+      ['🎉', 'Gustos', 'Salidas, comidas fuera, citas y lujos que no estaban en el plan', '#/gustos'],
       ['🎯', 'Metas', 'Lo que quieres comprar y cuánto llevas ahorrado', '#/metas']]
       .map(([e, t, d, h]) => `<a class="list-item tap" href="${h}" style="color:inherit"><div class="thumb">${e}</div><div class="grow"><div class="title">${t}</div><div class="sub">${d}</div></div>${CHEV}</a>`).join('')}
   </div>`;
@@ -81,6 +83,7 @@ function render() {
     { name: 'Productos', value: m.productos, color: 'var(--c-prod)' },
     { name: 'Servicios', value: m.servicios, color: 'var(--c-serv)' },
     { name: 'Tarjetas', value: m.tarjetas, color: 'var(--c-card)' },
+    { name: 'Gustos', value: m.gustos, color: 'var(--c-gust)' },
     { name: 'Ahorro', value: m.ahorro, color: 'var(--c-save)' }
   ];
   if (m.income && m.available > 0) dist.push({ name: 'Libre', value: m.available, color: 'var(--fill-strong)' });
@@ -143,7 +146,8 @@ function render() {
       ${stackedBars(hist.map((x) => ({ label: monthShort(Number(x.key.slice(5)) - 1), values: x })), [
         { key: 'productos', color: 'var(--c-prod)', name: 'Productos' },
         { key: 'servicios', color: 'var(--c-serv)', name: 'Servicios' },
-        { key: 'tarjetas', color: 'var(--c-card)', name: 'Tarjetas' }
+        { key: 'tarjetas', color: 'var(--c-card)', name: 'Tarjetas' },
+        { key: 'gustos', color: 'var(--c-gust)', name: 'Gustos' }
       ], { highlight: hist.findIndex((x) => x.key === key) })}
     </div>
 
@@ -226,7 +230,8 @@ export function openPlanForm() {
         const s = {
           productos: Math.ceil((prodAvg * 1.1) / 50) * 50,
           servicios: Math.ceil((servAvg * 1.05) / 50) * 50,
-          tarjetas: Math.ceil(cardsMonthly(ck)),
+          tarjetas: Math.ceil(cardsMonthly(ck) - gustosMesesInMonth(ck)),
+          gustos: Math.ceil((sum(last3, (k) => gustosSpentInMonth(k)) / 3) / 50) * 50,
           ahorro: Math.round((ti * 0.2) / 100) * 100
         };
         APARTADOS.forEach((a) => { sheet.querySelector(`[data-b="${a.key}"]`).value = s[a.key] || ''; });

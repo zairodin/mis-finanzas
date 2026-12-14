@@ -206,14 +206,30 @@ async function push() {
     }
     rows.push({ k, ref: d, row: { user_id: uid, collection: d.coll, id: d.id, data, deleted: d.deleted || !data } });
   }
-  // Datos en bloques
-  for (let i = 0; i < rows.length; i += 200) {
-    const chunk = rows.slice(i, i + 200);
+  // Datos en bloques. Las colecciones nuevas van aparte: si la base aún no las acepta, no frenan lo demás.
+  const NEW_COLLS = ['gustos'];
+  const late = rows.filter((r) => NEW_COLLS.includes(r.row.collection));
+  const main = rows.filter((r) => !NEW_COLLS.includes(r.row.collection));
+  for (let i = 0; i < main.length; i += 200) {
+    const chunk = main.slice(i, i + 200);
     await rest('items?on_conflict=user_id,collection,id', {
       method: 'POST', body: chunk.map((r) => r.row), headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }
     });
     chunk.forEach((r) => { if (dirty[r.k] === r.ref) delete dirty[r.k]; }); // si cambió mientras subía, queda pendiente
     writeJSON(LS.dirty, dirty);
+  }
+  if (late.length) {
+    try {
+      await rest('items?on_conflict=user_id,collection,id', {
+        method: 'POST', body: late.map((r) => r.row), headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }
+      });
+      late.forEach((r) => { if (dirty[r.k] === r.ref) delete dirty[r.k]; });
+      writeJSON(LS.dirty, dirty);
+      localStorage.removeItem('mf-schema-old');
+    } catch (e) {
+      console.warn('Gustos pendientes de subir:', e.message);
+      localStorage.setItem('mf-schema-old', '1'); // se quedan en el teléfono y se reintenta en cada sincronización
+    }
   }
   // Fotos
   for (const [k, d] of imageOps) {
