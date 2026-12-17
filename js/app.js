@@ -14,6 +14,7 @@ import * as ajustes from './views/ajustes.js';
 import * as comparar from './views/comparar.js';
 import { enabled as syncEnabled, initSync, isLoggedIn, handleAuthRedirect, syncNow } from './sync.js';
 import { showAuth } from './views/login.js';
+import { initSnow } from './snow.js';
 
 const VIEWS = { resumen, meses, productos, servicios, gustos, metas, ajustes, comparar };
 const TAB_OF = { ajustes: 'resumen', comparar: 'productos' };
@@ -172,6 +173,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 const hadController = !!navigator.serviceWorker?.controller;
 
 /* ---------- Inicio ---------- */
+initSnow();
 (async function start() {
   try {
     await load();

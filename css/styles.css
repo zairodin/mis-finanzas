@@ -635,3 +635,6 @@ a.list-item { text-decoration: none; color: inherit; }
 .size-item input { width: 72px; border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 8px; font-size: 16px; text-align: right; }
 .size-item select { border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 6px; font-size: 15px; }
 button.alert { border: 0; font: inherit; color: inherit; }
+
+/* ---------- Nieve de temporada ---------- */
+canvas.snow { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 25; }

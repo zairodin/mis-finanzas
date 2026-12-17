@@ -7,8 +7,9 @@ import { enabled as syncEnabled, currentUser, status as syncStatus, syncNow, sig
 import { relDays } from '../utils.js';
 import { openCardForm } from './meses.js';
 import { cardArt } from '../cards.js';
+import { snowSeason, snowEnabled, setSnow } from '../snow.js';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
@@ -122,6 +123,10 @@ function render() {
         <button class="icon-btn" data-delcard="${c.id}" aria-label="Eliminar" style="color:var(--red)">${ICONS.trash}</button>
       </div>`).join('')}</div>` : '<p class="muted small" style="margin:0 4px">Agrega tus tarjetas para organizar tus compras a meses.</p>'}
 
+    ${snowSeason() ? `<div class="section-title">Temporada</div>
+    <div class="card"><div class="kv" style="border:0"><div class="grow"><div style="color:var(--text)">❄️ Nieve en la app</div><div class="xs muted">Se quita sola después del 2 de enero.</div></div>
+      <label class="switch"><input type="checkbox" data-snow ${snowEnabled() && (localStorage.getItem('mf-snow-off') === '0' || !matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'checked' : ''}><span></span></label></div></div>` : ''}
+
     <div class="section-title">Avisos de pago</div>
     <div class="card">
       <div class="small muted" style="margin-bottom:8px">Avisarme con anticipación de</div>
@@ -175,6 +180,7 @@ export function renderView() {
         }
       }));
       bindSegmented(root, 'alert', (v) => saveSettings({ alertDays: Number(v) }));
+      root.querySelector('[data-snow]')?.addEventListener('change', (e) => setSnow(e.target.checked));
       root.querySelector('[data-notif]').addEventListener('change', (e) => toggleNotifications(e.target.checked));
       root.querySelector('[data-ics]').addEventListener('click', async () => {
         const { text, count } = buildICS();

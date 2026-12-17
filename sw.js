@@ -1,7 +1,7 @@
 /* Service worker: funciona sin conexión y se actualiza solo.
    Cuando cambies cualquier archivo de la app, sube el número de VERSION
    para que el iPhone descargue la nueva versión. */
-const VERSION = 'v1.8.0';
+const VERSION = 'v1.8.1';
 const CACHE = `finanzas-${VERSION}`;
 
 const ASSETS = [
@@ -22,7 +22,7 @@ const ASSETS = [
   './js/imageeditor.js',
   './js/bgremove.js',
   './js/prices.js',
-  './js/cards.js', './js/emojis.js', './js/views/gustos.js',
+  './js/cards.js', './js/emojis.js', './js/snow.js', './js/views/gustos.js',
   './js/views/comparar.js',
   './js/views/resumen.js',
   './js/views/meses.js',
