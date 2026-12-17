@@ -10,7 +10,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { STORES, Blocked } from './stores.mjs';
-import { score, weights, queryOf, fallbackQueries, genericWords, bestSimilar, productSize, sizeOf, AUTO_OK } from './match.mjs';
+import { score, weights, queryOf, fallbackQueries, genericWords, similars, typeWords, tokens, productSize, sizeOf, AUTO_OK } from './match.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? def : (process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : true); };
@@ -86,17 +86,27 @@ async function main() {
         } else if (ranked[0] && ranked[0].score >= AUTO_OK) {
           item = ranked[0]; data.match = 'auto'; data.score = ranked[0].score;
         } else {
-          // No está el mismo producto: buscar uno similar (mismo tipo y tamaño parecido) más barato.
-          const generic = genericWords(p, ws);
+          // No está el mismo producto: buscar similares (mismo tipo, tamaño parecido y tu rango de precio).
+          let generic = genericWords(p, ws);
           const size = productSize(p);
+          const amount = !size ? '' : size.base === 'L' && size.amount < 1 ? `${Math.round(size.amount * 1000)} ml` : size.base === 'kg' && size.amount < 1 ? `${Math.round(size.amount * 1000)} g` : `${size.amount} ${size.base}`;
+          const tw = typeWords(p, generic);
           let pool = results;
-          if (generic.length && size) {
-            const amount = size.base === 'L' && size.amount < 1 ? `${Math.round(size.amount * 1000)} ml` : size.base === 'kg' && size.amount < 1 ? `${Math.round(size.amount * 1000)} g` : `${size.amount} ${size.base}`;
-            pool = [...results, ...(await search(`${generic.join(' ')} ${amount}`))];
+          if (tw.length) {
+            let extra = await search(`${tw.join(' ')} ${amount}`.trim());
+            if (!extra.length && tw.length > 1) extra = await search(tw[0]); // "higienico sublime" no da nada → "higienico"
+            pool = [...results, ...extra];
+            // Con la búsqueda por tipo se sabe mejor qué palabras son genéricas (aparecen en varias marcas).
+            if (!generic.length && extra.length) {
+              const sets = extra.map((x) => new Set(tokens(x.title)));
+              generic = tokens(p.watchQuery || p.name).filter((w) => sets.filter((st) => st.has(w)).length >= 2).slice(0, 4);
+            }
           }
-          const sim = bestSimilar(p, pool, generic);
-          if (sim) { item = sim; data.match = 'similar'; data.equivPrice = sim.equivPrice; }
-          else data.match = ranked.length ? 'pending' : 'none';
+          const sims = similars(p, pool, generic, 3);
+          if (sims.length) {
+            item = sims[0]; data.match = 'similar'; data.equivPrice = sims[0].sized ? sims[0].equivPrice : 0;
+            data.similars = sims.map((x) => ({ ...brief(x), equivPrice: x.sized ? x.equivPrice : 0 }));
+          } else data.match = ranked.length ? 'pending' : 'none';
           if (!size) data.needSize = true;
         }
         data.candidates = ranked.slice(0, 8).map((x) => ({ ...brief(x), score: x.score }));

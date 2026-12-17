@@ -82,21 +82,44 @@ export function genericWords(p, ws) {
   return ws.filter((x) => x.df >= 2).map((x) => x.w);
 }
 
-/** El similar más barato por kilo/litro/pieza, de tamaño parecido (±40 %). Requiere conocer el contenido del producto. */
-export function bestSimilar(p, results, generic) {
-  const a = productSize(p);
-  if (!a || generic.length < 1) return null;
-  const pool = results.map((r) => {
-    const b = sizeOf(r.title);
-    const have = new Set(tokens(r.title));
-    const hit = generic.filter((w) => has(have, w)).length / generic.length;
-    if (!b || b.base !== a.base || r.available === false || !(r.price > 0) || hit < 0.99) return null;
-    const ratio = b.amount / a.amount;
-    if (ratio < 0.6 || ratio > 1.4) return null;
-    const equivPrice = Math.round((r.price / b.amount) * a.amount * 100) / 100;
-    const ref = refPrice(p);
-    if (ref && (equivPrice > ref * 2 || equivPrice < ref * 0.4)) return null; // casi seguro es un paquete o un error
-    return { ...r, unit: r.price / b.amount, base: a.base, equivPrice };
-  }).filter(Boolean).sort((x, y) => x.unit - y.unit);
-  return pool[0] || null;
+/** Rango de precio aceptado para un similar, respecto a lo que pagaste (mismo nivel de precio). */
+export const SIM_RANGE = [0.65, 1.35];
+
+/** Palabras del tipo de producto para buscar similares: las genéricas o, si no hay, las primeras del nombre ("Cepillo dental …"). */
+export function typeWords(p, generic) {
+  if (generic.length) return generic.slice(0, 3);
+  return tokens(nameOf(p)).slice(0, 2);
 }
+
+/**
+ * Similares: mismo tipo de producto y en tu rango de precio, ordenados del más barato al más caro.
+ * Con contenido conocido compara por kilo/litro/pieza (tamaño parecido ±40 %); sin contenido compara el precio tal cual.
+ */
+export function similars(p, results, generic, max = 3) {
+  const a = productSize(p);
+  const ref = refPrice(p);
+  const words = generic.length ? generic : typeWords(p, generic);
+  if (!words.length) return [];
+  const need = words.length >= 3 ? 0.66 : 0.99;
+  const seen = new Set();
+  const pool = results.map((r) => {
+    if (seen.has(r.id) || r.available === false || !(r.price > 0)) return null;
+    seen.add(r.id);
+    const have = new Set(tokens(r.title));
+    if (words.filter((w) => has(have, w)).length / words.length < need) return null;
+    const b = sizeOf(r.title);
+    let equivPrice = r.price, unit = r.price, sized = false;
+    if (a) {
+      if (!b || b.base !== a.base) return null;
+      const ratio = b.amount / a.amount;
+      if (ratio < 0.6 || ratio > 1.4) return null;
+      equivPrice = Math.round((r.price / b.amount) * a.amount * 100) / 100;
+      unit = r.price / b.amount; sized = true;
+    }
+    if (ref && (equivPrice < ref * SIM_RANGE[0] || equivPrice > ref * SIM_RANGE[1])) return null;
+    return { ...r, unit, base: a?.base, equivPrice, sized };
+  }).filter(Boolean).sort((x, y) => x.equivPrice - y.equivPrice);
+  return pool.slice(0, max);
+}
+/** Compatibilidad: el mejor similar. */
+export const bestSimilar = (p, results, generic) => similars(p, results, generic, 1)[0] || null;

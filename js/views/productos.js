@@ -234,7 +234,7 @@ function onlineSection(p) {
     <div class="list">${byStore.map((o) => {
       const has = o.item?.price > 0 && ['auto', 'manual', 'similar'].includes(o.match);
       const sub = o.match === 'wait' ? 'Se revisará en la próxima vuelta del robot'
-        : has ? `${o.match === 'similar' ? '≈ ' : ''}${esc(o.item.title)}`
+        : has ? `${o.match === 'similar' ? '≈ ' : ''}${esc(o.item.title)}${o.match === 'similar' && o.similars?.length > 1 ? ` · +${o.similars.length - 1} ${o.similars.length > 2 ? 'opciones' : 'opción'}` : ''}`
         : o.match === 'pending' ? `${o.candidates?.length || 0} posibles · toca para elegir` : 'Sin resultados';
       const badge = o.match === 'similar' ? '<span class="badge blue">Similar</span>' : o.match === 'pending' ? '<span class="badge orange">Por confirmar</span>' : o.match === 'manual' ? '<span class="badge green">Elegido</span>' : '';
       return `<div class="list-item tap online-row" data-offer="${o.store}">
@@ -244,7 +244,7 @@ function onlineSection(p) {
         <div class="trail right">${has ? `<div class="bold num">${money(o.match === 'similar' && o.equivPrice ? o.equivPrice : o.item.price)}</div>${o.item.listPrice > o.item.price ? `<div class="xs faint"><s>${money(o.item.listPrice)}</s></div>` : o.match === 'similar' && o.equivPrice ? `<div class="xs faint">${money(o.item.price)} su tamaño</div>` : ''}` : '<span class="faint">—</span>'}</div>
       </div>`;
     }).join('')}</div>
-    <p class="faint xs" style="margin-top:6px">El robot revisa estas tiendas varias veces al día. "Similar" es otra marca del mismo tipo, con el precio ajustado a tu tamaño.</p>`;
+    <p class="faint xs" style="margin-top:6px">El robot revisa estas tiendas varias veces al día. "Similar" es otra marca del mismo tipo y en tu rango de precio, ajustado a tu tamaño cuando lo conozco.</p>`;
 }
 
 async function openOffer(p, storeKey_) {
@@ -252,6 +252,7 @@ async function openOffer(p, storeKey_) {
   const name = ONLINE_STORES[storeKey_];
   if (!o) { toast('El robot aún no revisa esta tienda'); return; }
   const cands = (o.candidates || []).filter((c) => c.price > 0);
+  const sims = (o.similars || []).filter((c) => c.price > 0);
   const cur = o.item?.id;
   openSheet({
     title: name,
@@ -261,7 +262,15 @@ async function openOffer(p, storeKey_) {
         <div class="list"><a class="list-item tap" href="${esc(o.item.url || '#')}" target="_blank" rel="noopener">${extImg(o.item.img)}
           <div class="grow"><div class="title" style="font-size:15px">${esc(o.item.title)}</div><div class="sub">${MATCH_LABEL[o.match] || ''} · ver en la tienda ↗</div></div>
           <div class="trail bold num">${money(o.item.price)}</div></a></div>` : ''}
-      <div class="form-label">${cands.length ? '¿Cuál es tu producto?' : 'No encontré resultados'}</div>
+      ${sims.length ? `<div class="form-label">Parecidos en tu rango de precio</div>
+        <div class="list">${sims.map((c, i) => `<div class="list-item cand ${c.id === cur ? 'sel' : ''}">
+          ${extImg(c.img)}
+          <div class="grow"><a href="${esc(c.url || '#')}" target="_blank" rel="noopener" class="title" style="font-size:14.5px;line-height:1.25;color:inherit;display:block">${esc(c.title)} ↗</a>
+            ${c.equivPrice ? `<div class="xs muted">≈ ${money(c.equivPrice)} en tu tamaño</div>` : '<div class="xs muted">Tamaño sin comparar</div>'}
+            ${c.id !== cur ? `<button type="button" class="btn secondary small" style="margin-top:6px" data-usesim="${i}">Usar este</button>` : '<span class="badge blue" style="margin-top:6px">En uso</span>'}</div>
+          <div class="trail bold num">${money(c.price)}</div>
+        </div>`).join('')}</div>` : ''}
+      ${cands.length || !sims.length ? `<div class="form-label">${cands.length ? '¿Cuál es tu producto?' : 'No encontré resultados'}</div>` : ''}
       ${cands.length ? `<div class="list">${cands.map((c, i) => `<div class="list-item cand ${c.id === cur ? 'sel' : ''}" data-cand="${i}">
         ${extImg(c.img)}
         <div class="grow"><div class="title" style="font-size:14.5px;line-height:1.25">${esc(c.title)}</div>
@@ -283,7 +292,7 @@ async function openOffer(p, storeKey_) {
         if (state.offers[k]) {
           if (link === 'none') delete state.offers[k];
           else if (link?.id) {
-            const c = cands.find((x) => x.id === link.id);
+            const c = cands.find((x) => x.id === link.id) || sims.find((x) => x.id === link.id);
             state.offers[k] = { ...state.offers[k], match: link.kind === 'similar' ? 'similar' : 'manual', item: c, equivPrice: link.kind === 'similar' ? equivFor(fresh, c) : 0 };
           }
         }
@@ -293,6 +302,7 @@ async function openOffer(p, storeKey_) {
       };
       sheet.querySelectorAll('[data-same]').forEach((b) => { b.onclick = () => { const c = cands[+b.dataset.same]; setLink({ id: c.id, title: c.title }, 'Listo: ese es tu producto'); }; });
       sheet.querySelectorAll('[data-sim]').forEach((b) => { b.onclick = () => { const c = cands[+b.dataset.sim]; setLink({ id: c.id, title: c.title, kind: 'similar' }, 'Guardado como similar'); }; });
+      sheet.querySelectorAll('[data-usesim]').forEach((b) => { b.onclick = () => { const c = sims[+b.dataset.usesim]; setLink({ id: c.id, title: c.title, kind: 'similar' }, 'Usaré ese similar'); }; });
       sheet.querySelector('[data-none]').onclick = () => setLink('none', `${name}: no se comparará`);
       const auto = sheet.querySelector('[data-auto]');
       if (auto) auto.onclick = () => setLink(null, 'El robot volverá a buscarlo solo');

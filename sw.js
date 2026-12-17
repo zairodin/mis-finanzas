@@ -1,7 +1,7 @@
 /* Service worker: funciona sin conexión y se actualiza solo.
    Cuando cambies cualquier archivo de la app, sube el número de VERSION
    para que el iPhone descargue la nueva versión. */
-const VERSION = 'v1.8.1';
+const VERSION = 'v1.8.2';
 const CACHE = `finanzas-${VERSION}`;
 
 const ASSETS = [
