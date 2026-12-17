@@ -16,7 +16,7 @@ let monthKeySel = currentMonthKey();
 const APARTADOS = [
   { key: 'productos', name: 'Productos', ic: '🛒', color: 'var(--c-prod)', href: '#/productos' },
   { key: 'servicios', name: 'Servicios', ic: '⚡', color: 'var(--c-serv)', href: '#/servicios' },
-  { key: 'tarjetas', name: 'Tarjetas (meses)', ic: '💳', color: 'var(--c-card)', href: '#/meses' },
+  { key: 'tarjetas', name: 'Mensualidades (tarjetas)', ic: '💳', color: 'var(--c-card)', href: '#/meses' },
   { key: 'gustos', name: 'Gustos', ic: '🎉', color: 'var(--c-gust)', href: '#/gustos' },
   { key: 'ahorro', name: 'Ahorro / metas', ic: '🐷', color: 'var(--c-save)', href: '#/metas' }
 ];
@@ -36,7 +36,7 @@ function welcome() {
   </div>
   <div class="section-title">¿Qué puedes hacer?</div>
   <div class="list">
-    ${[['💳', 'Compras a meses', 'MSI y con intereses, foto, avance y aviso de pago', '#/meses'],
+    ${[['💳', 'Tarjetas', 'Cuánto pagar de cada tarjeta y tus compras a meses', '#/meses'],
       ['🛒', 'Productos', 'Despensa, higiene, insumos: precios, existencia y frecuencia', '#/productos'],
       ['⚡', 'Servicios', 'Gas, luz, agua… cuándo toca y cuánto costó', '#/servicios'],
       ['🎉', 'Gustos', 'Salidas, comidas fuera, citas y lujos que no estaban en el plan', '#/gustos'],
@@ -83,7 +83,7 @@ function render() {
   const dist = [
     { name: 'Productos', value: m.productos, color: 'var(--c-prod)' },
     { name: 'Servicios', value: m.servicios, color: 'var(--c-serv)' },
-    { name: 'Tarjetas', value: m.tarjetas, color: 'var(--c-card)' },
+    { name: 'Mensualidades', value: m.tarjetas, color: 'var(--c-card)' },
     { name: 'Gustos', value: m.gustos, color: 'var(--c-gust)' },
     { name: 'Ahorro', value: m.ahorro, color: 'var(--c-save)' }
   ];
@@ -134,7 +134,7 @@ function render() {
     <div class="list">${up.slice(0, 8).map((u) => `
       <a class="list-item tap" href="${u.kind === 'card' ? '#/meses' : `#/${u.kind === 'inst' ? 'meses' : 'servicios'}/${u.id}`}" style="color:inherit">
         ${u.kind === 'card' ? `<div class="thumb card-thumb">${cardArt(u.obj)}</div>` : thumb(u.obj, '', u.kind === 'inst' ? '💳' : '⚡')}
-        <div class="grow"><div class="title ellipsis">${esc(u.name)}</div><div class="sub"><span class="${u.d < 0 ? 'neg' : u.d <= (state.settings.alertDays ?? 5) ? 'warn' : ''}">${u.d < 0 ? 'Vencido ' : ''}${relDays(u.date)}</span> · ${fmtDate(u.date)} · ${u.kind === 'card' ? `${u.st.lines.length} cargo${u.st.lines.length === 1 ? '' : 's'}${u.st.extra ? ' + otros' : ''}` : u.kind === 'inst' ? 'mensualidad' : 'estimado'}</div></div>
+        <div class="grow"><div class="title ellipsis">${esc(u.name)}</div><div class="sub"><span class="${u.d < 0 ? 'neg' : u.d <= (state.settings.alertDays ?? 5) ? 'warn' : ''}">${u.d < 0 ? 'Vencido ' : ''}${relDays(u.date)}</span> · ${fmtDate(u.date)} · ${u.kind === 'card' ? `${u.st.lines.length + u.st.charges.length} cargo${u.st.lines.length + u.st.charges.length === 1 ? "" : "s"}${u.st.extra ? ' + otros' : ''}` : u.kind === 'inst' ? 'mensualidad' : u.obj.auto ? '🔁 domiciliado' : 'estimado'}</div></div>
         <div class="trail bold num">${u.amount != null ? money(u.amount, true) : '—'}</div>
       </a>`).join('')}</div>` : ''}
 
@@ -147,7 +147,7 @@ function render() {
       ${stackedBars(hist.map((x) => ({ label: monthShort(Number(x.key.slice(5)) - 1), values: x })), [
         { key: 'productos', color: 'var(--c-prod)', name: 'Productos' },
         { key: 'servicios', color: 'var(--c-serv)', name: 'Servicios' },
-        { key: 'tarjetas', color: 'var(--c-card)', name: 'Tarjetas' },
+        { key: 'tarjetas', color: 'var(--c-card)', name: 'Mensualidades' },
         { key: 'gustos', color: 'var(--c-gust)', name: 'Gustos' }
       ], { highlight: hist.findIndex((x) => x.key === key) })}
     </div>

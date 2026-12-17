@@ -8,6 +8,7 @@ import {
   openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS
 } from '../ui.js';
 import { lineChart } from '../charts.js';
+import { payWithField, bindPayWith, cardName } from './meses.js';
 
 const TEMPLATES = [
   ['Gas', '🔥', 30], ['Luz (CFE)', '💡', 60], ['Agua', '🚰', 30], ['Internet', '🌐', 30], ['Celular', '📞', 30],
@@ -21,7 +22,8 @@ function servCard(s) {
   const st = serviceStats(s);
   const dl = st.daysLeft;
   const tone = dl == null ? '' : dl < 0 ? 'red' : dl <= 5 ? 'orange' : 'blue';
-  const status = !st.last
+  const status = s.auto && st.next ? `<span>🔁 Se cobra solo ≈ ${fmtDate(st.next)} · ${relDays(st.next)}</span>`
+    : !st.last
     ? '<span class="muted">Sin pagos registrados</span>'
     : dl == null ? `<span class="muted">Último pago ${relDays(st.last.date)}</span>`
     : dl < 0 ? `<span class="neg bold">Debió renovarse ${relDays(st.next)}</span>`
@@ -38,7 +40,7 @@ function servCard(s) {
     ${st.last && st.freq ? `<div class="cycle"><div class="progress thin ${tone}"><span style="width:${Math.min(100, st.cycle * 100)}%"></span></div></div>` : ''}
     <div class="row between" style="margin-top:8px">
       <div class="xs">${status}</div>
-      <button class="btn small tinted" data-pay="${s.id}" style="background:var(--blue-soft);color:var(--blue)">Registrar pago</button>
+      ${s.auto ? `<span class="badge blue">🔁 Domiciliado${s.cardId && cardName(s.cardId) ? ' · ' + esc(cardName(s.cardId)) : ''}</span>` : `<button class="btn small tinted" data-pay="${s.id}" style="background:var(--blue-soft);color:var(--blue)">Registrar pago</button>`}
     </div>
   </div>`;
 }
@@ -116,7 +118,7 @@ function renderDetail(id) {
       const prev = arr[k + 1];
       const gap = prev ? Math.round((parseISO(x.date) - parseISO(prev.date)) / 86400000) : null;
       return `<div class="list-item no-thumb tap" data-payment="${x.id}">
-        <div class="grow"><div class="title" style="font-size:15px">${fmtDate(x.date, true)}</div><div class="sub">${gap != null ? `${gap} días después del anterior` : 'Primer registro'}${x.notes ? ' · ' + esc(x.notes) : ''}</div></div>
+        <div class="grow"><div class="title" style="font-size:15px">${fmtDate(x.date, true)}</div><div class="sub">${x.auto ? '🔁 Cobro automático · ' : ''}${gap != null ? `${gap} días después del anterior` : 'Primer registro'}${x.cardId && cardName(x.cardId) ? ` · 💳 ${esc(cardName(x.cardId))}` : ''}${x.notes ? ' · ' + esc(x.notes) : ''}</div></div>
         <div class="trail bold num">${money(x.amount)}</div>
       </div>`;
     }).join('')}</div>` : '<p class="muted small">Aún no hay pagos registrados.</p>'}
@@ -141,17 +143,56 @@ export function openServicePayment(id) {
         ${field('Monto', `<input name="amount" inputmode="decimal" placeholder="$0.00" value="${st.lastAmount ?? s.typical ?? ''}">`)}
         ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
         ${field('Nota', '<input name="notes" placeholder="Opcional (ej. 20 kg, proveedor)">')}
+        ${payWithField(s.cardId)}
       </div>
+      <div class="form-hint">Si lo pagas con tarjeta, se suma solo a lo que debes pagar de esa tarjeta.</div>
       ${st.lastAmount != null ? `<p class="muted small center">Último pago: ${money(st.lastAmount)} · ${fmtDate(st.last.date)}</p>` : ''}`,
-    onMount(sheet) { const a = sheet.querySelector('[name="amount"]'); setTimeout(() => { a.focus(); a.select(); }, 350); },
+    onMount(sheet) { bindPayWith(sheet); const a = sheet.querySelector('[name="amount"]'); setTimeout(() => { a.focus(); a.select(); }, 350); },
     async onSave(sheet) {
       const amount = num(val(sheet, 'amount'));
       if (!amount) { toast('Escribe el monto'); return false; }
-      s.payments = [...(s.payments || []), { id: uid(), date: val(sheet, 'date') || todayISO(), amount, notes: val(sheet, 'notes') }];
+      const cardId = val(sheet, 'payWith');
+      s.payments = [...(s.payments || []), { id: uid(), date: val(sheet, 'date') || todayISO(), amount, notes: val(sheet, 'notes'), ...(cardId && cardId !== '__new' ? { cardId } : {}) }];
       await save('services', s);
       toast(`Pago de ${s.name} registrado`);
     }
   });
+}
+
+function openPaymentAmount(s, pay) {
+  if (!pay) return;
+  openSheet({
+    title: 'Monto cobrado',
+    body: `<div class="form-group">${field('Monto', `<input name="amount" inputmode="decimal" value="${pay.amount ?? ''}">`)}</div>`,
+    onMount(sheet) { const a = sheet.querySelector('[name="amount"]'); setTimeout(() => { a.focus(); a.select(); }, 350); },
+    async onSave(sheet) {
+      const amount = num(val(sheet, 'amount'));
+      if (!amount) { toast('Escribe el monto'); return false; }
+      s.payments = s.payments.map((x) => (x.id === pay.id ? { ...x, amount } : x));
+      await save('services', s); toast('Monto actualizado');
+    }
+  });
+}
+
+/** Servicios domiciliados: registra solos los cobros que ya tocaron (con el último monto y su tarjeta). */
+export async function runAutoPay() {
+  const today = todayISO();
+  for (const s0 of state.services) {
+    if (!s0.auto) continue;
+    let s = s0, changed = false;
+    for (let k = 0; k < 24; k++) {
+      const st = serviceStats(s);
+      const amount = st.lastAmount ?? s.typical;
+      if (!st.next || !amount) break;
+      const date = s.autoSince && st.next < s.autoSince ? s.autoSince : st.next;
+      if (date > today) break;
+      const id = 'auto-' + date;
+      if ((s.payments || []).some((x) => x.id === id) || (s.autoSkip || []).includes(id)) break;
+      s = { ...s, payments: [...(s.payments || []), { id, date, amount, auto: true, ...(s.cardId ? { cardId: s.cardId } : {}) }] };
+      changed = true;
+    }
+    if (changed) await save('services', s);
+  }
 }
 
 /* ===================== Formulario ===================== */
@@ -167,8 +208,11 @@ export function openServiceForm(existing) {
         ${field('Nombre', `<input name="name" placeholder="Ej. Gas" value="${esc(s.name || '')}" autocomplete="off">`)}
         ${field('Frecuencia', `<select name="freqDays">${FREQS.map(([d, l]) => `<option value="${d}" ${Number(s.freqDays) === d ? 'selected' : ''}>${l}</option>`).join('')}${!FREQS.some(([d]) => d === Number(s.freqDays)) && s.freqDays ? `<option value="${s.freqDays}" selected>Cada ${s.freqDays} días</option>` : ''}</select>`)}
         ${field('Monto habitual', `<input name="typical" inputmode="decimal" placeholder="$0.00" value="${s.typical ?? ''}">`)}
+        ${payWithField(s.cardId, 'Se paga con')}
+        ${field('🔁 Domiciliado', `<label class="switch"><input type="checkbox" name="auto" ${s.auto ? 'checked' : ''}><span></span></label>`)}
       </div>
-      <div class="form-hint">La frecuencia es un punto de partida; con 2 o más pagos la calculo con tu historial real.</div>
+      <div class="form-hint">Domiciliado: se cobra solo. Registro el pago en su fecha con el último monto; si el cobro fue diferente, tócalo en el historial para corregirlo.</div>
+      <div class="form-hint">Si está domiciliado a una tarjeta, elígela: cada pago se suma a lo que debes pagar de esa tarjeta. La frecuencia es un punto de partida; con 2 o más pagos la calculo con tu historial real.</div>
       ${!existing ? `<div class="form-label">Último pago (opcional)</div>
       <div class="form-group">
         ${field('Fecha', '<input type="date" name="lastDate">')}
@@ -177,6 +221,7 @@ export function openServiceForm(existing) {
       <div class="form-group"><div class="field stacked"><label>Notas</label><textarea name="notes" rows="2" placeholder="Proveedor, número de contrato…">${esc(s.notes || '')}</textarea></div></div>`,
     onMount(sheet) {
       sheet._picker = bindPhotoPicker(sheet, s);
+      bindPayWith(sheet);
       sheet.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => {
         sheet.querySelector('[name="name"]').value = b.dataset.tpl;
         sheet.querySelector('[name="freqDays"]').value = b.dataset.f;
@@ -192,14 +237,17 @@ export function openServiceForm(existing) {
       const old = picker.oldToDelete;
       const obj = {
         ...s, name, freqDays: num(val(sheet, 'freqDays')) || 30, typical: num(val(sheet, 'typical')) || null,
-        notes: val(sheet, 'notes'), imageId,
+        auto: sheet.querySelector('[name="auto"]').checked,
+        autoSince: sheet.querySelector('[name="auto"]').checked ? (s.auto && s.autoSince ? s.autoSince : todayISO()) : null,
+        notes: val(sheet, 'notes'), imageId, cardId: ['', '__new'].includes(val(sheet, 'payWith')) ? null : val(sheet, 'payWith'),
         emoji: picker.emoji || '⚡'
       };
       if (!existing && val(sheet, 'lastDate')) {
-        obj.payments = [{ id: uid(), date: val(sheet, 'lastDate'), amount: num(val(sheet, 'lastAmount')) || obj.typical || 0 }];
+        obj.payments = [{ id: uid(), date: val(sheet, 'lastDate'), amount: num(val(sheet, 'lastAmount')) || obj.typical || 0, ...(obj.cardId ? { cardId: obj.cardId } : {}) }];
       }
       await save('services', obj);
       if (old) await deleteImage(old);
+      if (obj.auto) await runAutoPay();
       toast(existing ? 'Cambios guardados' : 'Servicio agregado');
     }
   });
@@ -221,8 +269,14 @@ export function render({ id }) {
           }
         });
         root.querySelectorAll('[data-payment]').forEach((el) => el.addEventListener('click', async () => {
-          const r = await actionSheet('Pago registrado', [{ label: 'Eliminar este pago', value: 'del', destructive: true }]);
-          if (r === 'del') { s.payments = s.payments.filter((x) => x.id !== el.dataset.payment); await save('services', s); toast('Pago eliminado'); }
+          const pay = s.payments.find((x) => x.id === el.dataset.payment);
+          const r = await actionSheet(pay?.auto ? 'Cobro automático' : 'Pago registrado', [{ label: 'Cambiar monto', value: 'amount' }, { label: 'Eliminar este pago', value: 'del', destructive: true }]);
+          if (r === 'amount') openPaymentAmount(s, pay);
+          if (r === 'del') {
+            s.payments = s.payments.filter((x) => x.id !== el.dataset.payment);
+            if (pay?.auto) s.autoSkip = [...(s.autoSkip || []), pay.id].slice(-24); // que no se vuelva a crear
+            await save('services', s); toast('Pago eliminado');
+          }
         }));
       }
     };

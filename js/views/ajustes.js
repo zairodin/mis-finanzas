@@ -9,7 +9,7 @@ import { openCardForm } from './meses.js';
 import { cardArt } from '../cards.js';
 import { snowSeason, snowEnabled, setSnow } from '../snow.js';
 
-export const APP_VERSION = '1.8.2';
+export const APP_VERSION = '1.9.0';
 
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 

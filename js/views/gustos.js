@@ -122,7 +122,7 @@ function renderList() {
         <div class="thumb">${esc(i.emoji || '🎉')}</div>
         <div class="grow"><div class="title ellipsis">${esc(i.name)}</div><div class="sub">${i.months > 1 ? `${instPaid(i)} de ${i.months} pagos` : `💳 ${esc(cardName(i))} · se paga ${fmtDate(i.firstDate)}`}</div></div>
         <div class="trail right"><div class="bold num">${money(i.monthly, true)}</div><div class="xs faint">${i.months > 1 ? 'al mes' : 'un pago'}</div></div></a>`).join('')}</div>` : ''}
-    <p class="faint xs center" style="margin-top:14px">Lo que pagas con tarjeta cuenta aquí en el mes en que lo pagas (a meses, cada mensualidad), no en Tarjetas, para no sumarlo dos veces.</p>`;
+    <p class="faint xs center" style="margin-top:14px">Lo que pagas con tarjeta cuenta aquí en el mes en que lo pagas (a meses, cada mensualidad), no en Mensualidades, para no sumarlo dos veces.</p>`;
 }
 
 /** Fecha del primer pago: el próximo día de pago de la tarjeta después de la compra, o un mes después. */
@@ -196,8 +196,8 @@ export function openGustoForm(existing) {
         sheet.querySelector('[data-paydate]').textContent = fmtDate(firstPayDate($('date').value || todayISO(), card)) + (card?.payDay ? '' : ' (aprox.)');
         sheet.querySelector('[data-paydate-row] label').textContent = v === 'meses' ? 'Primer pago' : 'Se paga el';
         sheet.querySelector('[data-payhint]').textContent = v === 'contado' ? 'Efectivo, débito o transferencia: sale de tu dinero hoy.'
-          : v === 'tarjeta' ? 'Con tu tarjeta de crédito en una sola exhibición: cuenta en el mes en que pagas la tarjeta y te aviso en Meses.'
-          : 'Se agrega también en Meses para avisarte de cada pago. Si tiene intereses, ajústalo allá.';
+          : v === 'tarjeta' ? 'Con tu tarjeta de crédito en una sola exhibición: cuenta en el mes en que pagas la tarjeta y se suma al pago de esa tarjeta.'
+          : 'Se agrega también en Tarjetas para avisarte de cada pago. Si tiene intereses, ajústalo allá.';
       };
       sheet._pay = bindSegmented(sheet, 'pay', (v) => {
         payUI(v);
@@ -264,7 +264,7 @@ async function openGustoActions(g) {
   const inst = gustoInst(g);
   const r = await actionSheet(`${g.name} · ${money(g.amount)}`, [
     { label: 'Editar', value: 'edit' },
-    ...(inst ? [{ label: 'Ver pagos en Meses', value: 'inst' }] : []),
+    ...(inst ? [{ label: 'Ver pagos en Tarjetas', value: 'inst' }] : []),
     { label: 'Eliminar', value: 'del', destructive: true }
   ]);
   if (r === 'edit') openGustoForm(g);

@@ -8,6 +8,7 @@ import * as resumen from './views/resumen.js';
 import * as meses from './views/meses.js';
 import * as productos from './views/productos.js';
 import * as servicios from './views/servicios.js';
+import { runAutoPay } from './views/servicios.js';
 import * as gustos from './views/gustos.js';
 import * as metas from './views/metas.js';
 import * as ajustes from './views/ajustes.js';
@@ -187,7 +188,7 @@ initSnow();
   if (!location.hash) history.replaceState(null, '', '#/resumen');
   subscribe(render);
 
-  const enter = () => { render(); checkAlerts(); syncNow(); };
+  const enter = () => { render(); runAutoPay().catch(() => {}); checkAlerts(); syncNow(); };
   if (syncEnabled && !isLoggedIn()) {
     showAuth(enter, 'login');
     if (redirect?.error) toast(redirect.error);
@@ -200,5 +201,5 @@ initSnow();
   }
   // Si la sesión se cierra o caduca, vuelve a pedir inicio de sesión.
   window.addEventListener('auth-changed', () => { if (syncEnabled && !isLoggedIn()) showAuth(enter, 'login'); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkAlerts(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); runAutoPay().catch(() => {}); checkAlerts(); } });
 })();

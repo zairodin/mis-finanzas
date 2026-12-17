@@ -65,6 +65,33 @@ function payOnOrAfter(card, iso) {
  * (incluye vencidas y gustos a 1 pago) + "otros consumos" que escribes del estado de cuenta.
  * null si la tarjeta no tiene día de pago.
  */
+/** Compras de contado hechas con la tarjeta: productos (por ticket) y pagos de servicios. */
+export function cardCharges(cardId) {
+  const out = [];
+  for (const p of state.products) {
+    for (const x of p.purchases || []) {
+      if (x.cardId === cardId) out.push({ kind: 'prod', id: p.id, name: p.name, emoji: p.emoji || '🛒', date: x.date, store: x.store || '', amount: round2((Number(x.qty) || 1) * (Number(x.price) || 0)) });
+    }
+  }
+  for (const sv of state.services) {
+    for (const x of sv.payments || []) {
+      if (x.cardId === cardId) out.push({ kind: 'serv', id: sv.id, name: sv.name, emoji: sv.emoji || '⚡', date: x.date, amount: round2(Number(x.amount) || 0) });
+    }
+  }
+  return out.filter((c) => c.amount > 0).sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+/** Une los productos de una misma compra (misma tienda y día) en un solo renglón. */
+function groupCharges(list) {
+  const m = new Map();
+  for (const c of list) {
+    const k = c.kind === 'prod' ? `prod|${c.date}|${c.store}` : `${c.kind}|${c.id}|${c.date}`;
+    const g = m.get(k);
+    if (g) { g.amount = round2(g.amount + c.amount); g.items.push(c.name); }
+    else m.set(k, { ...c, items: [c.name] });
+  }
+  return [...m.values()];
+}
+
 export function cardStatement(card) {
   if (!card?.payDay) return null;
   const today = todayISO();
@@ -81,12 +108,19 @@ export function cardStatement(card) {
     if (n) lines.push({ inst: i, n, amount: round2(i.monthly * n), late: payOnOrAfter(card, instDueDate(i, instPaid(i))) < today });
   }
   lines.sort((a, b) => b.amount - a.amount);
+  // Compras con la tarjeta dentro del periodo de este corte (del corte anterior a este). Sin día de corte: ~20 días antes del pago.
+  const cutRef = cut || addDays(pay, -20);
+  const cr = parseISO(cutRef);
+  const prevCut = card.cutDay ? dayIn(cr.getFullYear(), cr.getMonth() - 1, card.cutDay) : addMonths(cutRef, -1);
+  const all = cardCharges(card.id);
+  const charges = groupCharges(all.filter((c) => c.date > prevCut && c.date <= cutRef));
+  const nextCharges = round2(sum(all.filter((c) => c.date > cutRef), (c) => c.amount));
   const extra = Number(card.extras?.[pay]) || 0;
-  const total = round2(sum(lines, (l) => l.amount) + extra);
+  const total = round2(sum(lines, (l) => l.amount) + sum(charges, (c) => c.amount) + extra);
   const d = daysFromToday(pay);
   const late = lines.some((l) => l.late);
   const status = !total ? 'empty' : late ? 'late' : d <= (state.settings.alertDays ?? 5) ? 'soon' : 'ok';
-  return { card, pay, cut, cutPassed: cut ? cut <= today : null, lines, extra, total, d, late, status };
+  return { card, pay, cut, cutPassed: cut ? cut <= today : null, lines, charges, nextCharges, extra, total, d, late, status };
 }
 /** Tarjeta con día de pago: sus mensualidades se avisan juntas en el estado de cuenta. */
 export const cardHasPayDay = (cardId) => !!state.cards.find((c) => c.id === cardId)?.payDay;

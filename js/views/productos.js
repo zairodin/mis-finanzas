@@ -9,6 +9,7 @@ import {
   openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages, pickEmoji
 } from '../ui.js';
 import { lineChart } from '../charts.js';
+import { payWithField, bindPayWith, cardName } from './meses.js';
 import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey, offersOf, sizeFromText } from '../prices.js';
 
 const BASE_CATEGORIES = [
@@ -402,7 +403,7 @@ function renderDetail(id) {
     <div class="section-title">Compras <span class="muted">${st.count}</span></div>
     ${st.count ? `<div class="list">${[...st.purchases].reverse().map((x) => `
       <div class="list-item no-thumb tap" data-purchase="${x.id}">
-        <div class="grow"><div class="title" style="font-size:15px">${fmtDate(x.date, true)}</div><div class="sub">${fmtQty(x.qty)} ${esc(p.unit || 'pz')} × ${money(x.price)}${x.store ? ' · ' + esc(x.store) : ''}</div></div>
+        <div class="grow"><div class="title" style="font-size:15px">${fmtDate(x.date, true)}</div><div class="sub">${fmtQty(x.qty)} ${esc(p.unit || 'pz')} × ${money(x.price)}${x.store ? ' · ' + esc(x.store) : ''}${x.cardId && cardName(x.cardId) ? ` · 💳 ${esc(cardName(x.cardId))}` : ''}</div></div>
         <div class="trail bold num">${money((Number(x.qty) || 1) * (Number(x.price) || 0))}</div>
       </div>`).join('')}</div>` : '<p class="muted small">Aún no hay compras registradas.</p>'}
 
@@ -432,6 +433,7 @@ export function openQuickPurchase(preselectId) {
     <div class="form-group">
       ${field('Tienda', `<input name="store" list="storeList" placeholder="Opcional" autocomplete="off"><datalist id="storeList">${stores.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>`)}
       ${field('Fecha', `<input type="date" name="date" value="${todayISO()}">`)}
+      ${payWithField(state.cards.some((c) => c.id === localStorage.getItem('mf-paywith')) ? localStorage.getItem('mf-paywith') : '')}
     </div>
     <div data-lines></div>
     <button type="button" class="btn secondary block" data-addline>${ICONS.plus} Agregar otro producto</button>
@@ -442,6 +444,7 @@ export function openQuickPurchase(preselectId) {
     title: 'Registrar compra',
     body,
     onMount(sheet) {
+      bindPayWith(sheet);
       const box = sheet.querySelector('[data-lines]');
       const totalEl = sheet.querySelector('[data-total]');
       const updateTotal = () => {
@@ -612,6 +615,8 @@ export function openQuickPurchase(preselectId) {
     async onSave(sheet) {
       const store = val(sheet, 'store');
       const date = val(sheet, 'date') || todayISO();
+      const payWith = ['', '__new'].includes(val(sheet, 'payWith')) ? '' : val(sheet, 'payWith');
+      localStorage.setItem('mf-paywith', payWith);
       const valid = lines.filter((l) => l.el.querySelector('.name-in').value.trim());
       if (!valid.length) { toast('Agrega al menos un producto'); return false; }
       let created = 0;
@@ -620,7 +625,7 @@ export function openQuickPurchase(preselectId) {
         const qty = num(l.el.querySelector('[data-qty]').value) || 1;
         const price = num(l.el.querySelector('[data-price]').value);
         const unit = l.el.querySelector('[data-unit]').value;
-        const purchase = { id: uid(), date, qty, price, store };
+        const purchase = { id: uid(), date, qty, price, store, ...(payWith ? { cardId: payWith } : {}) };
         const sizeRowEl = l.el.querySelector('[data-sizerow]');
         const size = !sizeRowEl.hidden ? num(l.el.querySelector('[data-size]').value) : 0;
         const sizeUnit = l.el.querySelector('[data-sunit]').value;
