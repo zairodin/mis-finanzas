@@ -6,7 +6,7 @@ import {
 } from '../utils.js';
 import {
   calcMonthly, instPaid, instDone, instTotalToPay, instInterest, instPaidAmount, instRemaining,
-  instDueDate, instNextDate, instEndDate, instProgress, instStatus, cardsMonthly
+  instDueDate, instNextDate, instEndDate, instProgress, instStatus, cardsMonthly, cardStatement, cardHasPayDay, instPayDate
 } from '../calc.js';
 import {
   openSheet, toast, confirmSheet, thumb, photoPickerHTML, bindPhotoPicker, field, segmented, bindSegmented, val, ICONS
@@ -22,7 +22,7 @@ const typeBadge = (i) => (i.type === 'interes' ? '<span class="badge purple">Con
 function statusLine(i) {
   const st = instStatus(i);
   if (st === 'done') return '<span class="pos bold">✓ Liquidada</span>';
-  const next = instNextDate(i);
+  const next = instPayDate(i);
   const cls = st === 'late' ? 'neg bold' : st === 'soon' ? 'warn bold' : '';
   const txt = st === 'late' ? `Vencido ${relDays(next)}` : `Próximo pago ${fmtDate(next)} · ${relDays(next)}`;
   return `<span class="${cls}">${txt}</span>`;
@@ -56,7 +56,7 @@ function renderList() {
   const thisMonth = cardsMonthly(currentMonthKey());
   const debt = sum(active, instRemaining);
   const interestLeft = sum(active.filter((i) => i.type === 'interes'), (i) => instInterest(i) * (1 - instProgress(i)));
-  const alerts = active.filter((i) => ['late', 'soon'].includes(instStatus(i))).sort((a, b) => instNextDate(a).localeCompare(instNextDate(b)));
+  const alerts = active.filter((i) => !cardHasPayDay(i.cardId) && ['late', 'soon'].includes(instStatus(i))).sort((a, b) => instNextDate(a).localeCompare(instNextDate(b)));
 
   let list = all.filter((i) => (filter === 'activas' ? !instDone(i) : filter === 'liquidadas' ? instDone(i) : true));
   if (cardFilter !== 'all') list = list.filter((i) => i.cardId === cardFilter);
@@ -84,6 +84,8 @@ function renderList() {
       </div>
     </div>
 
+    ${statementsSection()}
+
     ${alerts.length ? `<div class="section-title">Atención</div>` + alerts.map((i) => {
       const late = instStatus(i) === 'late';
       return `<div class="alert ${late ? 'red' : ''}">
@@ -101,16 +103,94 @@ function renderList() {
 
     ${list.length ? list.map(instCard).join('') : '<p class="muted center" style="padding:24px">No hay compras en este filtro.</p>'}
 
-    ${state.cards.length ? `<div class="section-title">Por tarjeta</div>
-    <div class="list">${state.cards.map((c) => {
-      const items = active.filter((i) => i.cardId === c.id);
-      return `<div class="list-item">
-        <div class="thumb card-thumb">${cardArt(c)}</div>
-        <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${items.length} activa${items.length === 1 ? '' : 's'}${c.payDay ? ` · paga el día ${c.payDay}` : ''}</div></div>
-        <div class="trail"><div class="bold num">${money(sum(items, (i) => i.monthly))}</div><div class="xs muted">al mes</div></div>
-      </div>`;
-    }).join('')}</div>` : ''}
   `;
+}
+
+/* ===================== Pago de tarjetas ===================== */
+function stmtLine(st) {
+  if (st.status === 'empty') return `<span class="muted">Sin cargos para el ${fmtDate(st.pay)}</span>`;
+  const cls = st.status === 'late' ? 'neg bold' : st.status === 'soon' ? 'warn bold' : '';
+  return `<span class="${cls}">${st.late ? '⚠️ Tienes pagos vencidos · ' : ''}Paga antes del ${fmtDate(st.pay)} · ${relDays(st.pay)}</span>`;
+}
+function statementsSection() {
+  if (!state.cards.length) return '';
+  const rows = state.cards.map((c) => {
+    const st = cardStatement(c);
+    if (!st) {
+      return `<div class="list-item tap" data-cardedit="${c.id}">
+        <div class="thumb card-thumb">${cardArt(c)}</div>
+        <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">Agrega su día de pago para saber cuánto pagar y cuándo</div></div>
+        <span class="link-btn">Agregar</span></div>`;
+    }
+    return `<div class="list-item tap" data-stmt="${c.id}">
+      <div class="thumb card-thumb">${cardArt(c)}</div>
+      <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${stmtLine(st)}</div></div>
+      <div class="trail right"><div class="bold num">${money(st.total)}</div><div class="xs muted">a pagar</div></div>
+    </div>`;
+  });
+  return `<div class="section-title">Pago de tus tarjetas</div><div class="list">${rows.join('')}</div>
+    <p class="faint xs" style="margin:6px 4px 0">Paga el total antes de la fecha límite para no generar intereses.</p>`;
+}
+
+function openStatement(card) {
+  const st = cardStatement(card);
+  const body = `
+    <div style="display:flex;justify-content:center;padding:4px 0 10px">${cardArt(card, 'md')}</div>
+    <div class="card center">
+      <div class="muted small">Pago para no generar intereses</div>
+      <div class="num bold" style="font-size:34px" data-total>${money(st.total)}</div>
+      <div class="small ${st.status === 'late' ? 'neg' : st.status === 'soon' ? 'warn' : 'muted'}">Fecha límite: <b>${fmtDate(st.pay, true)}</b> · ${relDays(st.pay)}</div>
+      ${st.cut ? `<div class="xs muted" style="margin-top:2px">Corte: ${fmtDate(st.cut, true)}${st.cutPassed ? '' : ' (aún puede cambiar)'}</div>` : ''}
+    </div>
+    <div class="form-label">Incluye</div>
+    <div class="list">${st.lines.length ? st.lines.map((l) => `<a class="list-item" href="#/meses/${l.inst.id}" data-goinst style="color:inherit">
+        <div class="thumb">${esc(l.inst.emoji || '💳')}</div>
+        <div class="grow"><div class="title ellipsis" style="font-size:15px">${esc(l.inst.name)}</div>
+        <div class="sub">${l.inst.months > 1 ? `Mensualidad ${instPaid(l.inst) + 1}${l.n > 1 ? ` a ${instPaid(l.inst) + l.n}` : ''} de ${l.inst.months}` : 'Un solo pago'}${l.late ? ' · <span class="neg">vencida</span>' : ''}</div></div>
+        <div class="trail bold num">${money(l.amount)}</div></a>`).join('') : '<div class="list-item no-thumb"><div class="grow muted small">Sin mensualidades en este corte.</div></div>'}</div>
+    <div class="form-group" style="margin-top:12px">
+      ${field('Otros consumos', `<input name="extra" inputmode="decimal" placeholder="$0.00" value="${st.extra || ''}">`)}
+    </div>
+    <div class="form-hint">Lo que compraste con la tarjeta y no es a meses (súper, gasolina, restaurantes…). Cópialo de tu estado de cuenta o de la app del banco.</div>
+    <button class="btn block" style="margin-top:14px" data-paycard ${st.total ? '' : 'disabled'}>${ICONS.check} Ya pagué la tarjeta</button>
+    <div class="center" style="margin-top:8px"><button class="link-btn" data-editcard>Editar tarjeta (corte y pago)</button></div>`;
+  const { sheet, close } = openSheet({ title: card.name, body, cancelLabel: 'Cerrar' });
+  const extraIn = sheet.querySelector('[name="extra"]');
+  const totalOf = () => round2(sum(st.lines, (l) => l.amount) + num(extraIn.value));
+  extraIn.addEventListener('input', () => {
+    sheet.querySelector('[data-total]').textContent = money(totalOf());
+    sheet.querySelector('[data-paycard]').disabled = !totalOf();
+  });
+  extraIn.addEventListener('change', async () => {
+    const c = find('cards', card.id);
+    const extras = { ...(c.extras || {}) };
+    if (num(extraIn.value)) extras[st.pay] = round2(num(extraIn.value)); else delete extras[st.pay];
+    await save('cards', { ...c, extras });
+  });
+  sheet.querySelectorAll('[data-goinst]').forEach((a) => a.addEventListener('click', close));
+  sheet.querySelector('[data-editcard]').addEventListener('click', () => { close(); openCardForm(find('cards', card.id)); });
+  sheet.querySelector('[data-paycard]').addEventListener('click', async () => {
+    const total = totalOf();
+    const n = sum(st.lines, (l) => l.n);
+    const ok = await confirmSheet({ title: `¿Pagaste ${money(total)}?`, message: `Se marcará${n === 1 ? '' : 'n'} ${n} mensualidad${n === 1 ? '' : 'es'} como pagada${n === 1 ? '' : 's'} y la tarjeta pasa al siguiente corte.`, confirm: 'Sí, ya pagué', destructive: false });
+    if (!ok) return;
+    const today = todayISO();
+    for (const l of st.lines) {
+      const i = find('installments', l.inst.id);
+      if (!i) continue;
+      const pays = [...(i.payments || [])];
+      for (let k = 0; k < l.n && instPaid({ ...i, payments: pays }) < i.months; k++) {
+        pays.push({ id: uid(), date: today, due: instDueDate(i, instPaid({ ...i, payments: pays })), amount: i.monthly });
+      }
+      await save('installments', { ...i, payments: pays });
+    }
+    const c = find('cards', card.id);
+    const extras = { ...(c.extras || {}) }; delete extras[st.pay];
+    const paid = Object.fromEntries(Object.entries({ ...(c.paid || {}), [st.pay]: { date: today, amount: total } }).sort().slice(-24));
+    await save('cards', { ...c, paid, extras });
+    close();
+    toast(`✅ Pago de ${c.name} registrado`);
+  });
 }
 
 /* ===================== Detalle ===================== */
@@ -119,7 +199,7 @@ function renderDetail(id) {
   if (!i) return { title: 'No encontrado', html: '<p class="muted">Esta compra ya no existe.</p>', back: '#/meses' };
   const paid = instPaid(i);
   const st = instStatus(i);
-  const next = instNextDate(i);
+  const next = instPayDate(i);
   const c = cardOf(i);
   const interest = instInterest(i);
 
@@ -350,6 +430,7 @@ export function openCardForm(existing, onSaved) {
         <div class="form-label">Color</div>
         <div class="form-group"><div class="field"><div class="chips" data-colors>${CARD_COLORS.map((col) => `<button type="button" data-col="${col}" style="width:34px;height:34px;border-radius:50%;flex:none;background:${col};outline:${col === c.color ? '3px solid var(--blue)' : 'none'};outline-offset:2px"></button>`).join('')}</div></div></div>
       </div>
+      <p class="form-hint">Con el <b>día de corte</b> y el <b>día límite de pago</b> (vienen en tu estado de cuenta) te digo cuánto pagar y cuándo para no generar intereses.</p>
       <p class="form-hint">Escribe el nombre de tu tarjeta y la app pone su diseño. Si no la reconoce, elige uno en <b>Diseño</b> o usa un color.</p>`,
     onMount(sheet) {
       const nameIn = sheet.querySelector('[name=name]');
@@ -443,6 +524,8 @@ export function render({ id }) {
       root.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => { location.hash = `#/meses/${el.dataset.open}`; }));
       root.querySelectorAll('[data-pay]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); registerPayment(b.dataset.pay); }));
       root.querySelector('[data-new]')?.addEventListener('click', () => openInstallmentForm());
+      root.querySelectorAll('[data-stmt]').forEach((el) => el.addEventListener('click', () => openStatement(find('cards', el.dataset.stmt))));
+      root.querySelectorAll('[data-cardedit]').forEach((el) => el.addEventListener('click', () => openCardForm(find('cards', el.dataset.cardedit))));
       bindSegmented(root, 'filter', (v) => { filter = v; window.dispatchEvent(new Event('rerender')); });
       root.querySelectorAll('[data-card]').forEach((b) => b.addEventListener('click', () => { cardFilter = b.dataset.card; window.dispatchEvent(new Event('rerender')); }));
     }

@@ -625,3 +625,13 @@ a.list-item { text-decoration: none; color: inherit; }
 .gcat-grid button.active { background: var(--c-gust); color: #fff; }
 .stock-box { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
 .stock-lbl { font-size: 10.5px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+
+/* ---------- Contenido de productos ---------- */
+.ticket-line .sizerow { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.ticket-line .sizerow label { white-space: nowrap; font-weight: 600; }
+.ticket-line .sizerow input { width: 64px; border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 8px; font-size: 16px; text-align: right; }
+.ticket-line .sizerow select { border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 6px; font-size: 15px; }
+.ticket-line .sizerow span { color: var(--text-3); font-size: 11px; }
+.size-item input { width: 72px; border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 8px; font-size: 16px; text-align: right; }
+.size-item select { border: 0; outline: none; background: var(--fill); border-radius: 8px; padding: 7px 6px; font-size: 15px; }
+button.alert { border: 0; font: inherit; color: inherit; }

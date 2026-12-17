@@ -1,7 +1,7 @@
 // Cálculos derivados: mensualidades, frecuencias, estimaciones, presupuesto y salud financiera.
 import { state } from './store.js';
 import {
-  addMonths, addDays, diffDays, todayISO, daysFromToday, monthKey, shiftMonthKey, currentMonthKey, round2, sum, clamp
+  addMonths, addDays, diffDays, todayISO, daysFromToday, monthKey, shiftMonthKey, currentMonthKey, round2, sum, clamp, toISO, parseISO
 } from './utils.js';
 
 /* =================== Compras a meses =================== */
@@ -25,10 +25,17 @@ export const instNextDate = (i) => (instDone(i) ? null : instDueDate(i, instPaid
 export const instEndDate = (i) => instDueDate(i, i.months - 1);
 export const instProgress = (i) => (i.months ? instPaid(i) / i.months : 0);
 
+/** Fecha en que realmente pagas la mensualidad: si la tarjeta tiene día límite, el siguiente día de pago. */
+export function instPayDate(i, k = instPaid(i)) {
+  if (k >= i.months) return null;
+  const due = instDueDate(i, k);
+  const card = state.cards.find((c) => c.id === i.cardId);
+  return card?.payDay ? payOnOrAfter(card, due) : due;
+}
 /** 'done' | 'late' | 'soon' | 'ok' */
 export function instStatus(i) {
   if (instDone(i)) return 'done';
-  const d = daysFromToday(instNextDate(i));
+  const d = daysFromToday(instPayDate(i));
   if (d < 0) return 'late';
   if (d <= (state.settings.alertDays ?? 5)) return 'soon';
   return 'ok';
@@ -44,6 +51,45 @@ export function instDueInMonth(i, key) {
   return total;
 }
 export const cardsMonthly = (key = currentMonthKey()) => round2(sum(state.installments, (i) => instDueInMonth(i, key)));
+
+/* =================== Estado de cuenta de tarjetas =================== */
+/** Fecha con ese día del mes (si el mes es más corto, el último día). Acepta meses fuera de rango. */
+const dayIn = (y, m, d) => toISO(new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate())));
+function payOnOrAfter(card, iso) {
+  const d = parseISO(iso);
+  const p = dayIn(d.getFullYear(), d.getMonth(), card.payDay);
+  return p >= iso ? p : dayIn(d.getFullYear(), d.getMonth() + 1, card.payDay);
+}
+/**
+ * Lo que toca pagar de la tarjeta en su próxima fecha límite: mensualidades pendientes hasta esa fecha
+ * (incluye vencidas y gustos a 1 pago) + "otros consumos" que escribes del estado de cuenta.
+ * null si la tarjeta no tiene día de pago.
+ */
+export function cardStatement(card) {
+  if (!card?.payDay) return null;
+  const today = todayISO();
+  let pay = payOnOrAfter(card, today);
+  if (card.paid?.[pay]) pay = payOnOrAfter(card, addDays(pay, 1));
+  const pd = parseISO(pay);
+  // Corte antes del pago: corte 5 / pago 25 → mismo mes; corte 12 / pago 2 → mes anterior.
+  const cut = card.cutDay ? dayIn(pd.getFullYear(), pd.getMonth() - (card.cutDay >= card.payDay ? 1 : 0), card.cutDay) : null;
+  const lines = [];
+  for (const i of state.installments) {
+    if (i.cardId !== card.id || instDone(i)) continue;
+    let n = 0;
+    for (let k = instPaid(i); k < i.months && instDueDate(i, k) <= pay; k++) n++;
+    if (n) lines.push({ inst: i, n, amount: round2(i.monthly * n), late: payOnOrAfter(card, instDueDate(i, instPaid(i))) < today });
+  }
+  lines.sort((a, b) => b.amount - a.amount);
+  const extra = Number(card.extras?.[pay]) || 0;
+  const total = round2(sum(lines, (l) => l.amount) + extra);
+  const d = daysFromToday(pay);
+  const late = lines.some((l) => l.late);
+  const status = !total ? 'empty' : late ? 'late' : d <= (state.settings.alertDays ?? 5) ? 'soon' : 'ok';
+  return { card, pay, cut, cutPassed: cut ? cut <= today : null, lines, extra, total, d, late, status };
+}
+/** Tarjeta con día de pago: sus mensualidades se avisan juntas en el estado de cuenta. */
+export const cardHasPayDay = (cardId) => !!state.cards.find((c) => c.id === cardId)?.payDay;
 
 /* =================== Gustos (gastos no planeados) =================== */
 /** Compra con tarjeta (a meses o a 1 pago) ligada a un gusto (si todavía existe). */
@@ -227,8 +273,12 @@ export function health(key = currentMonthKey()) {
 /** Próximos eventos (pagos, servicios, compras) en los siguientes `days` días, incluye vencidos. */
 export function upcoming(days = 30) {
   const out = [];
+  for (const c of state.cards) {
+    const st = cardStatement(c);
+    if (st && st.total > 0 && (st.d <= days || st.late)) out.push({ kind: 'card', id: c.id, name: `Pagar tarjeta ${c.name}`, date: st.pay, d: st.late ? -1 : st.d, amount: st.total, obj: c, st });
+  }
   for (const i of state.installments) {
-    if (instDone(i)) continue;
+    if (instDone(i) || cardHasPayDay(i.cardId)) continue;
     const date = instNextDate(i);
     const d = daysFromToday(date);
     if (d <= days) out.push({ kind: 'inst', id: i.id, name: i.name, date, d, amount: i.monthly, obj: i });
@@ -240,4 +290,5 @@ export function upcoming(days = 30) {
   return out.sort((a, b) => a.d - b.d);
 }
 
-export const alertCount = () => state.installments.filter((i) => ['late', 'soon'].includes(instStatus(i))).length;
+export const alertCount = () => state.installments.filter((i) => !cardHasPayDay(i.cardId) && ['late', 'soon'].includes(instStatus(i))).length
+  + state.cards.filter((c) => ['late', 'soon'].includes(cardStatement(c)?.status)).length;

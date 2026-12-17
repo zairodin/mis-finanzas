@@ -9,6 +9,7 @@ import {
 import { openSheet, toast, thumb, field, val, ICONS, CHEV } from '../ui.js';
 import { ring, stackedBars, donut } from '../charts.js';
 import { CATEGORIES } from './productos.js';
+import { cardArt } from '../cards.js';
 
 let monthKeySel = currentMonthKey();
 
@@ -131,9 +132,9 @@ function render() {
 
     ${isCurrent && up.length ? `<div class="section-title">Próximos 30 días</div>
     <div class="list">${up.slice(0, 8).map((u) => `
-      <a class="list-item tap" href="#/${u.kind === 'inst' ? 'meses' : 'servicios'}/${u.id}" style="color:inherit">
-        ${thumb(u.obj, '', u.kind === 'inst' ? '💳' : '⚡')}
-        <div class="grow"><div class="title ellipsis">${esc(u.name)}</div><div class="sub"><span class="${u.d < 0 ? 'neg' : u.d <= (state.settings.alertDays ?? 5) ? 'warn' : ''}">${u.d < 0 ? 'Vencido ' : ''}${relDays(u.date)}</span> · ${fmtDate(u.date)} · ${u.kind === 'inst' ? 'mensualidad' : 'estimado'}</div></div>
+      <a class="list-item tap" href="${u.kind === 'card' ? '#/meses' : `#/${u.kind === 'inst' ? 'meses' : 'servicios'}/${u.id}`}" style="color:inherit">
+        ${u.kind === 'card' ? `<div class="thumb card-thumb">${cardArt(u.obj)}</div>` : thumb(u.obj, '', u.kind === 'inst' ? '💳' : '⚡')}
+        <div class="grow"><div class="title ellipsis">${esc(u.name)}</div><div class="sub"><span class="${u.d < 0 ? 'neg' : u.d <= (state.settings.alertDays ?? 5) ? 'warn' : ''}">${u.d < 0 ? 'Vencido ' : ''}${relDays(u.date)}</span> · ${fmtDate(u.date)} · ${u.kind === 'card' ? `${u.st.lines.length} cargo${u.st.lines.length === 1 ? '' : 's'}${u.st.extra ? ' + otros' : ''}` : u.kind === 'inst' ? 'mensualidad' : 'estimado'}</div></div>
         <div class="trail bold num">${u.amount != null ? money(u.amount, true) : '—'}</div>
       </a>`).join('')}</div>` : ''}
 

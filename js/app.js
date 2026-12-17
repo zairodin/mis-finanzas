@@ -1,8 +1,8 @@
 // Arranque de la app: navegación, barra superior, avisos y service worker.
 import { state, load, subscribe, saveSettings } from './store.js';
 import { hydrateImages, toast } from './ui.js';
-import { alertCount, instDone, instStatus, instNextDate } from './calc.js';
-import { money, todayISO, relDays } from './utils.js';
+import { alertCount, instDone, instStatus, instNextDate, cardStatement, cardHasPayDay } from './calc.js';
+import { money, todayISO, relDays, fmtDate } from './utils.js';
 import { deals } from './prices.js';
 import * as resumen from './views/resumen.js';
 import * as meses from './views/meses.js';
@@ -106,9 +106,18 @@ async function checkAlerts() {
   const s = state.settings;
   if (!s.notif || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
   if (s.lastNotif === todayISO()) return;
-  const due = state.installments.filter((i) => !instDone(i) && ['late', 'soon'].includes(instStatus(i)));
-  if (!due.length) return;
+  const due = state.installments.filter((i) => !instDone(i) && !cardHasPayDay(i.cardId) && ['late', 'soon'].includes(instStatus(i)));
+  const stmts = state.cards.map(cardStatement).filter((st) => st && ['late', 'soon'].includes(st.status));
+  if (!due.length && !stmts.length) return;
   const reg = await navigator.serviceWorker?.getRegistration();
+  for (const st of stmts.slice(0, 3)) {
+    const title = st.late ? `⚠️ Pago vencido en ${st.card.name}` : `💳 Paga tu ${st.card.name}`;
+    const body = `${money(st.total)} antes del ${fmtDate(st.pay)} (${relDays(st.pay)}) para no generar intereses`;
+    try {
+      if (reg) await reg.showNotification(title, { body, icon: './icons/icon-192.png', badge: './icons/icon-192.png', tag: 'card-' + st.card.id });
+      else new Notification(title, { body });
+    } catch { /* algunos navegadores no permiten notificar aquí */ }
+  }
   for (const i of due.slice(0, 5)) {
     const late = instStatus(i) === 'late';
     const title = late ? `⚠️ Pago vencido: ${i.name}` : `⏰ Pago próximo: ${i.name}`;

@@ -181,3 +181,21 @@ export function basket(products) {
   const splitStores = [...new Set(split.map((x) => storeKey(x.store)))].length;
   return { ranking, best: ranking[0] || null, split, splitTotal, splitStores, unknown, priced: priced.length };
 }
+
+/** Contenido escrito en el nombre ("Detergente 5kg", "Leche 1.5 L", "Papel 12 rollos") → { size, unit } o null. */
+export function sizeFromText(text) {
+  const t = String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const pats = [
+    [/(\d+(?:[.,]\d+)?)\s*(?:ml|mililitros?)\b/, 'ml'],
+    [/(\d+(?:[.,]\d+)?)\s*(?:l|lt|lts|litros?)\b/, 'L'],
+    [/(\d+(?:[.,]\d+)?)\s*(?:kg|kgs|kilos?|kilogramos?)\b/, 'kg'],
+    [/(\d+(?:[.,]\d+)?)\s*(?:g|gr|grs|gramos?)\b/, 'g'],
+    [/(\d+(?:[.,]\d+)?)\s*(?:m|mts|metros?)\b/, 'm'],
+    [/(\d+)\s*(?:pz|pza|pzas|piezas?|unidades|rollos?|hojas|tabletas|capsulas|bolsas|panales|toallitas|sobres|latas)\b/, 'pz']
+  ];
+  for (const [re, unit] of pats) {
+    const m = t.match(re);
+    if (m) { const size = Number(m[1].replace(',', '.')); if (size > 0) return { size, unit }; }
+  }
+  return null;
+}

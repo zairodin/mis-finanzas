@@ -9,7 +9,7 @@ import {
   openSheet, toast, confirmSheet, actionSheet, thumb, photoPickerHTML, bindPhotoPicker, field, val, ICONS, hydrateImages, pickEmoji
 } from '../ui.js';
 import { lineChart } from '../charts.js';
-import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey, offersOf } from '../prices.js';
+import { storePrices, unitPrice, presentations, fmtSize, SIZE_UNITS, deals, storeKey, offersOf, sizeFromText } from '../prices.js';
 
 const BASE_CATEGORIES = [
   ['despensa', 'Despensa', '🛒'],
@@ -162,6 +162,8 @@ function renderList() {
       ${(() => { const n = deals().length; return n ? `<span class="badge orange">🔥 ${n}</span>` : ''; })()}
       <span class="chev">›</span>
     </a>
+
+    ${(() => { const n = missingSize().length; return n ? `<button class="alert blue tap" data-sizes style="margin-top:12px;width:100%;text-align:left"><div class="ic">📏</div><div class="grow small"><b>${n} producto${n === 1 ? '' : 's'} sin contenido</b><br>Ponlo (1 L, 500 g, 12 pz…) para comparar el precio por litro o kilo y encontrar similares más baratos.</div><span class="chev">›</span></button>` : ''; })()}
 
     <div style="margin-top:12px" class="search">${ICONS.search}<input type="search" placeholder="Buscar producto" data-search value="${esc(searchText)}"></div>
     <div class="chips" style="margin-bottom:12px">
@@ -458,6 +460,7 @@ export function openQuickPurchase(preselectId) {
             <div><label>Precio unitario</label><input data-price inputmode="decimal" placeholder="$0.00" value="${st?.lastPrice ?? ''}"></div>
             <div><label>Unidad</label><select data-unit>${UNITS.map((u) => `<option ${u === l.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
           </div>
+          <div class="sizerow" data-sizerow hidden><label>📏 Contenido</label><input data-size inputmode="decimal" placeholder="Ej. 1"><select data-sunit>${SIZE_UNITS.map((u) => `<option>${u}</option>`).join('')}</select><span>para comparar precios</span></div>
           <div class="hintline" data-hint></div>
           <div class="catrow" data-cats hidden>${CATEGORIES.map((c) => `<button type="button" data-c="${c[0]}" class="${c[0] === l.category ? 'active' : ''}">${c[2]} ${esc(c[1])}</button>`).join('')}<button type="button" class="add" data-addcat>＋ Nueva</button></div>`;
         l.el = el;
@@ -499,17 +502,36 @@ export function openQuickPurchase(preselectId) {
         rmPhoto.addEventListener('click', () => { l.blob = null; if (current()?.imageId) l.removed = true; renderMedia(); });
         const cats = el.querySelector('[data-cats]');
         let sug = null;
+        // ---- Contenido (para comparar precios): se pide en productos nuevos o que aún no lo tienen ----
+        const sizeRow = el.querySelector('[data-sizerow]');
+        const sizeIn = el.querySelector('[data-size]');
+        const sunitIn = el.querySelector('[data-sunit]');
+        l.sizeTouched = false;
+        sizeIn.addEventListener('input', () => { l.sizeTouched = true; });
+        sunitIn.addEventListener('change', () => { l.sizeTouched = true; });
+        const refreshSize = () => {
+          const p = current();
+          const named = sizeFromText(nameIn.value);
+          const has = p && Number(p.size) > 0;
+          sizeRow.hidden = !nameIn.value.trim() || has;
+          if (!l.sizeTouched) {
+            sizeIn.value = named ? named.size : '';
+            if (named) sunitIn.value = named.unit;
+          }
+        };
+        l.refreshSize = refreshSize;
 
         const refreshHint = () => {
           const p = l.productId ? find('products', l.productId) : null;
           if (p) {
             const s = productStats(p);
-            hint.innerHTML = `<span>${thumbMini(p)} En existencia: ${fmtQty(p.stock)} ${esc(p.unit || 'pz')}</span>${s.lastPrice != null ? `<span>· Último: ${money(s.lastPrice)}</span>` : ''}`;
+            hint.innerHTML = `<span>${thumbMini(p)} 🏠 En casa: ${fmtQty(p.stock)} ${esc(p.unit || 'pz')}</span>${s.lastPrice != null ? `<span>· Último: ${money(s.lastPrice)}</span>` : ''}`;
             cats.hidden = true;
           } else if (nameIn.value.trim()) {
             hint.innerHTML = '<span class="tagnew">＋ Producto nuevo</span><span>Elige categoría:</span>';
             cats.hidden = false;
           } else { hint.innerHTML = ''; cats.hidden = true; }
+          refreshSize();
         };
         const closeSug = () => { sug?.remove(); sug = null; };
         const choose = (p) => {
@@ -589,6 +611,9 @@ export function openQuickPurchase(preselectId) {
         const price = num(l.el.querySelector('[data-price]').value);
         const unit = l.el.querySelector('[data-unit]').value;
         const purchase = { id: uid(), date, qty, price, store };
+        const sizeRowEl = l.el.querySelector('[data-sizerow]');
+        const size = !sizeRowEl.hidden ? num(l.el.querySelector('[data-size]').value) : 0;
+        const sizeUnit = l.el.querySelector('[data-sunit]').value;
         let p = l.productId ? find('products', l.productId) : state.products.find((x) => normalize(x.name) === normalize(name));
         const newImage = l.blob ? await saveImage(l.blob) : null;
         let oldImage = null;
@@ -596,14 +621,45 @@ export function openQuickPurchase(preselectId) {
           p = { ...p, unit, stock: round2((Number(p.stock) || 0) + qty), purchases: [...(p.purchases || []), purchase] };
           if (newImage || l.removed) { oldImage = p.imageId || null; p.imageId = newImage; }
           if (l.emoji) p.emoji = l.emoji;
+          if (size > 0 && !(Number(p.size) > 0)) { p.size = size; p.sizeUnit = sizeUnit; }
         } else {
-          p = { name, category: l.category, unit, stock: qty, minStock: 0, emoji: l.emoji || catEmoji(l.category), imageId: newImage, purchases: [purchase] };
+          p = { name, category: l.category, unit, stock: qty, minStock: 0, emoji: l.emoji || catEmoji(l.category), imageId: newImage, purchases: [purchase], ...(size > 0 ? { size, sizeUnit } : {}) };
           created++;
         }
         await save('products', p);
         if (oldImage && oldImage !== p.imageId) await deleteImage(oldImage);
       }
       toast(`${valid.length} producto${valid.length > 1 ? 's' : ''} registrado${valid.length > 1 ? 's' : ''}${created ? ` (${created} nuevo${created > 1 ? 's' : ''})` : ''}`);
+    }
+  });
+}
+/** Productos a los que les falta el contenido (ni en el campo ni en el nombre). */
+const missingSize = () => state.products.filter((p) => !(Number(p.size) > 0) && !sizeFromText(p.name));
+
+/** Hoja para poner el contenido a varios productos de una vez. */
+export function openSizes() {
+  const list = missingSize().sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  if (!list.length) { toast('Todos tus productos ya tienen contenido 👌'); return; }
+  openSheet({
+    title: 'Contenido de productos',
+    body: `<p class="small muted" style="margin:0 4px 10px">Mira el empaque: cuánto trae (litros, gramos, piezas…). Deja vacío lo que no sepas.</p>
+      <div class="list">${list.map((p) => `<div class="list-item size-item" data-pid="${p.id}">
+        ${thumb(p, '', catEmoji(p.category))}
+        <div class="grow" style="min-width:0"><div class="title ellipsis" style="font-size:15px">${esc(p.name)}</div>
+          <div class="row" style="gap:6px;margin-top:6px"><input data-size inputmode="decimal" placeholder="Ej. 1"><select data-sunit>${SIZE_UNITS.map((u) => `<option ${u === (p.unit === 'kg' ? 'kg' : p.unit === 'L' ? 'L' : '') ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
+      </div>`).join('')}</div>`,
+    onMount(sheet) { hydrateImages(sheet); },
+    async onSave(sheet) {
+      let n = 0;
+      for (const row of sheet.querySelectorAll('[data-pid]')) {
+        const size = num(row.querySelector('[data-size]').value);
+        if (!(size > 0)) continue;
+        const p = find('products', row.dataset.pid);
+        if (!p) continue;
+        await save('products', { ...p, size, sizeUnit: row.querySelector('[data-sunit]').value });
+        n++;
+      }
+      toast(n ? `📏 Contenido guardado en ${n} producto${n === 1 ? '' : 's'}` : 'Sin cambios');
     }
   });
 }
@@ -620,7 +676,7 @@ export function openProductForm(existing) {
         ${field('Nombre', `<input name="name" placeholder="Ej. Leche entera 1L" value="${esc(p.name || '')}" autocomplete="off">`)}
         ${field('Categoría', `<select name="category">${catOptions(p.category)}</select>`)}
         ${field('Unidad', `<select name="unit">${UNITS.map((u) => `<option ${u === p.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
-        ${field('Contenido', `<div class="row" style="gap:6px;justify-content:flex-end"><input name="size" inputmode="decimal" placeholder="Ej. 1.4" value="${p.size ?? ''}" style="width:70px;text-align:right"><select name="sizeUnit">${SIZE_UNITS.map((u) => `<option ${u === (p.sizeUnit || 'L') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)}
+        ${field('📏 Contenido', `<div class="row" style="gap:6px;justify-content:flex-end"><input name="size" inputmode="decimal" placeholder="Ej. 1.4" value="${p.size ?? ''}" style="width:70px;text-align:right"><select name="sizeUnit">${SIZE_UNITS.map((u) => `<option ${u === (p.sizeUnit || 'L') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`)}
       </div>
       <div class="form-hint">El contenido (1.4 L, 900 g, 80 pz…) permite comparar el precio por litro o kilo y buscar similares más baratos.</div>
       <div class="form-group">
@@ -629,10 +685,10 @@ export function openProductForm(existing) {
       </div>
       <div class="form-hint">El robot busca este producto en Walmart, Bodega Aurrera, Chedraui, Costco y Amazon. Cambia "Buscar como" si no lo encuentra (ej. "Suavitel primavera 850 ml").</div>
       <div class="form-group">
-        ${field('En existencia', `<input name="stock" inputmode="decimal" value="${p.stock ?? 0}">`)}
+        ${field('🏠 En casa', `<input name="stock" inputmode="decimal" value="${p.stock ?? 0}">`)}
         ${field('Mínimo deseado', `<input name="minStock" inputmode="decimal" value="${p.minStock ?? 0}">`)}
       </div>
-      <div class="form-hint">Cuando la existencia llegue al mínimo, el producto aparecerá en "Por comprar".</div>
+      <div class="form-hint">Cuando lo que tienes en casa llegue al mínimo, el producto aparecerá en "Por comprar".</div>
       ${!existing ? `<div class="form-label">Primera compra (opcional)</div>
       <div class="form-group">
         ${field('Precio unitario', '<input name="price" inputmode="decimal" placeholder="$0.00">')}
@@ -641,6 +697,16 @@ export function openProductForm(existing) {
       <div class="form-group"><div class="field stacked"><label>Notas</label><textarea name="notes" rows="2" placeholder="Marca, presentación, dónde conviene comprarlo…">${esc(p.notes || '')}</textarea></div></div>`,
     onMount(sheet) {
       sheet._picker = bindPhotoPicker(sheet, p);
+      // Si el nombre trae el contenido ("Detergente 5kg"), se llena solo mientras no lo escribas a mano.
+      const sizeIn = sheet.querySelector('[name=size]'), sunit = sheet.querySelector('[name=sizeUnit]');
+      let touched = !!sizeIn.value;
+      sizeIn.addEventListener('input', () => { touched = true; });
+      sheet.querySelector('[name=name]').addEventListener('input', (e) => {
+        if (touched) return;
+        const z = sizeFromText(e.target.value);
+        sizeIn.value = z ? z.size : '';
+        if (z) sunit.value = z.unit;
+      });
       const sel = sheet.querySelector('[name=category]');
       let prev = sel.value;
       sel.addEventListener('change', async () => {
@@ -719,6 +785,7 @@ export function render({ id }) {
     fab: () => openQuickPurchase(),
     mount(root) {
       root.querySelector('[data-quick]')?.addEventListener('click', () => openQuickPurchase());
+      root.querySelector('[data-sizes]')?.addEventListener('click', () => openSizes());
       root.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', (e) => {
         if (e.target.closest('[data-stepper]')) return;
         location.hash = `#/productos/${el.dataset.open}`;
